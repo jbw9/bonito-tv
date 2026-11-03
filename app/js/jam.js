@@ -9,7 +9,9 @@
 const Jam = (() => {
   const QR_SIZE = 760;
   const HANDOFF_MS = 20000; // ticks run every 5s, so this leaves room for a slow one
-  let lastId = 0, stateId = 0, stateJson = '', busy = false, ticking = false, toast = null;
+  // busy and ticking hold when the poll or tick began, so one stuck on a dead connection
+  // (the TV slept mid-request) is given up on rather than blocking the jam for good.
+  let lastId = 0, stateId = 0, stateJson = '', busy = 0, ticking = 0, toast = null, polledAt = 0, again = false;
   let search = null; // app-only catalogue token for the phone, see Music.catalogToken
   const REPEAT = ['off', 'context', 'track'];
   let picks = Platform.load('jam-picks', []); // [{ id, uri, name, artist, image, by, handed }]
@@ -95,11 +97,21 @@ const Jam = (() => {
     };
   }
 
+  function running(since) {
+    return since && Date.now() - since < 30000;
+  }
+
+  // Phones are told over the socket too, so they needn't keep asking (jam/index.html).
   function answer(id, results) {
-    return db('PATCH', 'jam?id=eq.' + id, { results });
+    return db('PATCH', 'jam?id=eq.' + id, { results }).then(rows => {
+      Phones.send('jam-answer', { id });
+      return rows;
+    });
   }
 
   function addPick(row) {
+    // The id goes into a request with the host's login, so nothing else gets through.
+    if (!/^spotify:track:[A-Za-z0-9]{22}$/.test(row.query)) return Promise.reject(new Error("That isn't a song"));
     return Music.api('GET', '/tracks/' + row.query.split(':').pop())
       .then(t => trackInfo(t), () => ({ uri: row.query, name: row.title || 'A song', artist: '' }))
       .then(t => {
@@ -119,7 +131,7 @@ const Jam = (() => {
     const pick = picks.splice(i, 1)[0];
     if (op.op === 'move') {
       const first = picks[0] && picks[0].handed ? 1 : 0;
-      picks.splice(Math.max(first, Math.min(op.to, picks.length)), 0, pick);
+      picks.splice(Math.max(first, Math.min(op.to | 0, picks.length)), 0, pick);
     }
     savePicks();
     return answer(row.id, { ok: true });
@@ -140,7 +152,7 @@ const Jam = (() => {
 
   // A tick already under way read the player before the change, so wait for it.
   function freshTick() {
-    return ticking ? new Promise(done => setTimeout(done, 300)).then(freshTick) : tick();
+    return running(ticking) ? new Promise(done => setTimeout(done, 300)).then(freshTick) : tick();
   }
 
   function controlPlayer(row, op) {
@@ -206,44 +218,44 @@ const Jam = (() => {
     return Music.api('GET', '/search?type=track&limit=10&q=' + encodeURIComponent(q)).then(d => d.tracks.items.map(t => trackInfo(t)));
   }
 
+  // Inside the promise, so a garbled request is answered with an error, not skipped.
   function handle(row) {
-    let done;
-    const op = row.kind === 'edit' && JSON.parse(row.query);
-    if (op && CONTROLS[op.op]) {
-      done = controlPlayer(row, op);
-    } else if (op && BROWSE[op.op]) {
-      done = BROWSE[op.op](op).then(res => answer(row.id, res));
-    } else if (row.kind === 'search') {
-      done = find(row.query).then(tracks => answer(row.id, tracks));
-    } else if (row.kind === 'add') {
-      done = addPick(row).then(tick);
-    } else {
-      done = Promise.resolve().then(() => editPick(row)).then(tick);
-    }
-    return done.catch(err => answer(row.id, { error: err.message }));
+    return Promise.resolve().then(() => {
+      const op = row.kind === 'edit' && JSON.parse(row.query);
+      if (op && CONTROLS[op.op]) return controlPlayer(row, op);
+      if (op && BROWSE[op.op]) return BROWSE[op.op](op).then(res => answer(row.id, res));
+      if (row.kind === 'search') return find(row.query).then(tracks => answer(row.id, tracks));
+      if (row.kind === 'add') return addPick(row).then(tick);
+      return Promise.resolve(editPick(row)).then(tick);
+    }).catch(err => answer(row.id, { error: err.message }));
   }
 
   function publish(state) {
-    const json = JSON.stringify(state);
+    // While a song plays its position moves every tick; when it started only moves on a
+    // seek, so that's what counts as a change (phones count the position on themselves).
+    const pb = state.playback;
+    const json = JSON.stringify(Object.assign({}, state, { playback: pb && Object.assign({}, pb, { progress: pb.playing ? Math.round((Date.now() - pb.progress) / 3000) : pb.progress }) }));
     // Rewritten at least once a minute so guests can tell the TV is on.
     const minute = Math.floor(Date.now() / 60000);
     if (json + minute === stateJson) return;
     stateJson = json + minute;
     state.at = Date.now();
-    return answer(stateId, state);
+    Phones.send('jam-state', state);
+    return db('PATCH', 'jam?id=eq.' + stateId, { results: state });
   }
 
   // Every 5s: hands the next pick to Spotify near the end of a song, drops it from the
   // list once it plays, and publishes the state for the phone.
   function tick() {
-    if (ticking || document.hidden) return;
-    ticking = true;
+    if (running(ticking) || document.hidden) return;
+    ticking = Date.now();
     refreshChart();
     if (CONFIG.spotifyClientSecret && (!search || search.expires - Date.now() < 10 * 60e3)) {
       Music.catalogToken().then(t => { search = t; }, err => console.error('jam search token', err.message));
     }
     return Promise.all([Music.api('GET', '/me/player'), Music.api('GET', '/me/player/queue')])
       .then(([p, q]) => {
+        Music.update(p);
         const now = p && p.item;
         const head = picks[0];
         // Gone from Spotify's queue without being seen playing (skipped past between
@@ -274,19 +286,27 @@ const Jam = (() => {
         });
       })
       .catch(err => console.error('jam', err.message))
-      .then(() => { ticking = false; });
+      .then(() => { ticking = 0; });
   }
 
+  // Phones say when they've added a request (js/remote.js), so the table is only read
+  // now and then in case one didn't get through.
   function poll() {
-    if (busy || document.hidden) return;
-    busy = true;
+    if (!stateId || document.hidden) return;
+    if (running(busy)) return void (again = true);
+    busy = polledAt = Date.now();
+    again = false;
     db('GET', 'jam?select=id,kind,name,query,title&order=id&kind=neq.state&code=eq.' + ROOM + '&id=gt.' + lastId)
       .then(rows => rows.reduce((p, row) => p.then(() => {
+        busy = Date.now(); // a long batch isn't mistaken for a stuck one
         lastId = row.id;
         return handle(row);
       }), Promise.resolve()))
       .catch(err => console.error('jam', err.message))
-      .then(() => { busy = false; });
+      .then(() => {
+        busy = 0;
+        if (again) poll();
+      });
   }
 
   function start() {
@@ -299,7 +319,7 @@ const Jam = (() => {
     ]).then(([last, state]) => {
       lastId = last.length ? last[0].id : 0;
       stateId = state[0].id;
-      setInterval(poll, 1000);
+      setInterval(() => { if (Date.now() - polledAt >= (Phones.live() ? 3000 : 5000)) poll(); }, 1000);
       setInterval(tick, 5000);
       tick();
     }).catch(err => console.error('jam', err.message));
@@ -313,5 +333,5 @@ const Jam = (() => {
     drawText(g, text.length > 40 ? text.slice(0, 38).trim() + '..' : text, 88, H - 140, 4, '#ffffff', { style: 'thin' });
   }
 
-  return { start, draw, renderQr, upNext: () => upcoming };
+  return { start, draw, renderQr, poll, upNext: () => upcoming };
 })();

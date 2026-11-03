@@ -230,7 +230,7 @@
       .channels button { grid-template-columns: auto; padding: 10px 14px; }
       .channels .num, .channels small { display: none; }
     }
-    @media (max-width: 600px) {
+    @media (max-width: 680px) {
       .hands { gap: 14px; min-height: 290px; }
       .hands .hand:nth-child(n+3) { display: none; }
     }
@@ -318,7 +318,7 @@
     .lane { padding: 26px; border-radius: 16px; background: var(--night-2); border: 1px solid var(--line); }
     .lane h3 { margin: 0 0 6px; font-size: 21px; }
     .lane > p { margin: 0 0 16px; color: var(--mist); font-size: 15px; }
-    .prompt { position: relative; margin: 0 0 14px; padding: 18px 18px 54px; border-radius: 12px; background: #0e0d1c; font: 14px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: #e3def5; }
+    .prompt { position: relative; margin: 0 0 14px; padding: 18px 18px 54px; border-radius: 12px; background: #0e0d1c; font: 14px/1.6 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #e3def5; }
     .copy {
       position: absolute; right: 12px; bottom: 12px; padding: 8px 14px; border-radius: 999px; border: 0;
       background: var(--standby); color: #1b1300; font-weight: 700; font-size: 14px;
@@ -441,7 +441,7 @@
             </div>
             </div>
             <div class="phone">
-              <canvas id="qr" width="300" height="300" aria-label="QR code to use your phone as the remote"></canvas>
+              <canvas id="qr" width="300" height="300" role="img" aria-label="QR code to use your phone as the remote"></canvas>
               <p>Scan with your phone to drive this TV from it</p>
               <a id="phone-link" href="jam/">Use this phone as the remote</a>
             </div>
@@ -615,7 +615,7 @@
             <a class="pr" href="https://github.com/jbw9/bonito-tv/pulls">Open a pull request</a>
           </div>
         </div>
-        <ul class="idea-list" id="idea-list" aria-live="polite"><li class="empty">Loading ideas…</li></ul>
+        <ul class="idea-list" id="idea-list"><li class="empty">Loading ideas…</li></ul>
       </div>
     </section>
 
@@ -666,7 +666,8 @@
     // ---- the demo TV ------------------------------------------------------------
     // It switches on once it's in view, with the power-on animation, and stays on.
     function powerOn() {
-      if (room.classList.contains('on')) return;
+      // Already on, or switching on: setting src again would restart it.
+      if (tv.getAttribute('src')) return;
       tv.src = 'app/?demo';
       tv.onload = () => room.classList.add('on');
     }
@@ -704,6 +705,9 @@
     probe.width = 3;
     probe.height = 1;
     const pg = probe.getContext('2d', { willReadFrequently: true });
+    // Reading the picture back is costly, so not while the top TV is scrolled away.
+    let heroSeen = true;
+    new IntersectionObserver(entries => { heroSeen = entries[0].isIntersecting; }).observe(room);
     function boost(r, g, b) {
       const max = Math.max(r, g, b, 1), k = Math.min(6, 220 / max);
       return 'rgb(' + [r, g, b].map(v => Math.round(Math.min(255, v * k))).join(',') + ')';
@@ -711,7 +715,7 @@
     setInterval(() => {
       if (document.hidden) return;
       [[room, tv], [room2, tv2]].forEach(([wall, set]) => {
-        if (!wall.classList.contains('on')) return;
+        if (!wall.classList.contains('on') || (wall === room && !heroSeen)) return;
         try {
           const screen = set.contentDocument.getElementById('screen');
           pg.drawImage(screen, 0, 0, 3, 1);
@@ -738,13 +742,11 @@
     ];
     let picked = 'bonito';
     function renderDesigns() {
-      $('design-list').textContent = '';
       DESIGNS.forEach(d => {
         const card = document.createElement('div');
         const b = document.createElement('button');
-        b.className = 'design' + (d.key === picked ? ' on' : '');
+        b.className = 'design';
         b.dataset.design = d.key;
-        b.setAttribute('aria-pressed', d.key === picked);
         b.innerHTML = '<img alt="" loading="lazy" width="800" height="450"><h3></h3><p></p>';
         b.querySelector('img').src = 'img/designs/' + d.key + '.jpg';
         b.querySelector('h3').textContent = d.name;
@@ -776,16 +778,20 @@
     function pickLook(key) {
       picked = key;
       const d = DESIGNS.find(x => x.key === key);
-      renderDesigns();
+      document.querySelectorAll('#design-list .design').forEach(b => {
+        b.classList.toggle('on', b.dataset.design === key);
+        b.setAttribute('aria-pressed', b.dataset.design === key);
+      });
       document.querySelectorAll('#looks button').forEach(b => b.setAttribute('aria-pressed', b.dataset.design === key));
       document.querySelectorAll('.look-name').forEach(el => { el.textContent = d.name; });
       document.querySelectorAll('.look-key').forEach(el => { el.textContent = key; });
       document.querySelectorAll('.look-q').forEach(el => { el.textContent = key === 'bonito' ? '' : '?design=' + key; });
     }
+    renderDesigns();
     DESIGNS.forEach(d => {
       const b = document.createElement('button');
       b.dataset.design = d.key;
-      b.innerHTML = '<img alt="" width="64" height="36"><span></span>';
+      b.innerHTML = '<img alt="" loading="lazy" width="64" height="36"><span></span>';
       b.querySelector('img').src = 'img/designs/' + d.key + '.jpg';
       b.querySelector('span').textContent = d.name;
       b.onclick = () => pickLook(d.key);
@@ -952,6 +958,7 @@
 
     CHANNELS.forEach((c, i) => {
       const li = document.createElement('li');
+      li.setAttribute('role', 'presentation');
       li.innerHTML = '<button role="tab"><span class="num"></span><b></b><small></small><i class="left"></i></button>';
       const b = li.querySelector('button');
       b.style.setProperty('--secs', c.secs + 's');
@@ -1031,7 +1038,7 @@
       button.querySelector('b').textContent = idea.votes;
       button.querySelector('span').textContent = idea.votes === 1 ? 'vote' : 'votes';
       button.setAttribute('aria-pressed', mine);
-      button.setAttribute('aria-label', mine ? 'Take back your vote' : 'Vote for this idea');
+      button.setAttribute('aria-label', (mine ? 'Take back your vote' : 'Vote for this idea') + ', ' + idea.votes + ' so far');
     }
 
     function vote(idea, button) {

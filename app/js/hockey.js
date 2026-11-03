@@ -178,8 +178,9 @@ App.screens.hockey = (() => {
       }
       mode = 'play';
     } else if (mode === 'play') {
-      movePaddles(dt);
+      // Paddles move in the substeps too, or on a slow TV a fast one jumps through the puck.
       for (let i = 0; i < SUBSTEPS; i++) {
+        movePaddles(dt / SUBSTEPS);
         const scored = movePuck(dt / SUBSTEPS);
         if (scored >= 0) return goal(scored);
       }

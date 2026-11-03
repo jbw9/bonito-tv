@@ -69,6 +69,44 @@ App.screens.roulette = (() => {
     if (t >= SPIN_TIME) settle();
   }
 
+  // The numbered ring, drawn once and turned as a picture: 37 rotated labels a frame
+  // are too much for a TV.
+  const pockets = makeCanvas(R * 2, R * 2, g => {
+    g.font = 'bold 26px ' + FONT;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    ORDER.forEach((n, i) => {
+      const mid = -Math.PI / 2 + i * SECTOR;
+      g.fillStyle = colorOf(n);
+      g.beginPath();
+      g.arc(R, R, R, mid - SECTOR / 2, mid + SECTOR / 2);
+      g.arc(R, R, R - 62, mid + SECTOR / 2, mid - SECTOR / 2, true);
+      g.fill();
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      g.beginPath();
+      g.arc(R, R, R - 62, mid - SECTOR / 2, mid + SECTOR / 2);
+      g.arc(R, R, R - 118, mid + SECTOR / 2, mid - SECTOR / 2, true);
+      g.fill();
+      g.save();
+      g.translate(R + Math.cos(mid) * (R - 31), R + Math.sin(mid) * (R - 31));
+      g.rotate(mid + Math.PI / 2);
+      g.fillStyle = '#ffffff';
+      g.fillText(String(n), 0, 1);
+      g.restore();
+    });
+    // Pocket dividers.
+    g.strokeStyle = 'rgba(230,200,120,0.7)';
+    g.lineWidth = 2;
+    g.beginPath();
+    ORDER.forEach((n, i) => {
+      const a = -Math.PI / 2 + (i + 0.5) * SECTOR;
+      g.moveTo(R + Math.cos(a) * (R - 118), R + Math.sin(a) * (R - 118));
+      g.lineTo(R + Math.cos(a) * R, R + Math.sin(a) * R);
+    });
+    g.stroke();
+  });
+  let cone;
+
   function drawWheel(g) {
     // Wooden rim where the ball runs.
     g.fillStyle = '#5a3418';
@@ -80,43 +118,18 @@ App.screens.roulette = (() => {
     g.arc(CX, CY, R + 6, 0, Math.PI * 2);
     g.fill();
 
-    g.font = 'bold 26px ' + FONT;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    ORDER.forEach((n, i) => {
-      const mid = -Math.PI / 2 + rot + i * SECTOR;
-      g.fillStyle = colorOf(n);
-      g.beginPath();
-      g.arc(CX, CY, R, mid - SECTOR / 2, mid + SECTOR / 2);
-      g.arc(CX, CY, R - 62, mid + SECTOR / 2, mid - SECTOR / 2, true);
-      g.fill();
-      g.fillStyle = 'rgba(0,0,0,0.35)';
-      g.beginPath();
-      g.arc(CX, CY, R - 62, mid - SECTOR / 2, mid + SECTOR / 2);
-      g.arc(CX, CY, R - 118, mid + SECTOR / 2, mid - SECTOR / 2, true);
-      g.fill();
-      g.save();
-      g.translate(CX + Math.cos(mid) * (R - 31), CY + Math.sin(mid) * (R - 31));
-      g.rotate(mid + Math.PI / 2);
-      g.fillStyle = '#ffffff';
-      g.fillText(String(n), 0, 1);
-      g.restore();
-    });
-    // Pocket dividers.
-    g.strokeStyle = 'rgba(230,200,120,0.7)';
-    g.lineWidth = 2;
-    g.beginPath();
-    ORDER.forEach((n, i) => {
-      const a = -Math.PI / 2 + rot + (i + 0.5) * SECTOR;
-      g.moveTo(CX + Math.cos(a) * (R - 118), CY + Math.sin(a) * (R - 118));
-      g.lineTo(CX + Math.cos(a) * R, CY + Math.sin(a) * R);
-    });
-    g.stroke();
+    g.save();
+    g.translate(CX, CY);
+    g.rotate(rot);
+    g.drawImage(pockets, -R, -R);
+    g.restore();
 
     // Cone and turret.
-    const cone = g.createRadialGradient(CX - 40, CY - 40, 10, CX, CY, R - 118);
-    cone.addColorStop(0, '#8a5a2e');
-    cone.addColorStop(1, '#4a2a12');
+    if (!cone) {
+      cone = g.createRadialGradient(CX - 40, CY - 40, 10, CX, CY, R - 118);
+      cone.addColorStop(0, '#8a5a2e');
+      cone.addColorStop(1, '#4a2a12');
+    }
     g.fillStyle = cone;
     g.beginPath();
     g.arc(CX, CY, R - 118, 0, Math.PI * 2);

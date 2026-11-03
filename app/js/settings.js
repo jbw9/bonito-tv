@@ -84,7 +84,9 @@ App.screens.settings = (() => {
     drawLightBar(g);
   }
 
-  function key(k) {
+  function key(k, repeat) {
+    // Holding OK on home's SETTINGS would otherwise open APPS and flick its first app.
+    if (repeat && (k === 'ok' || k === 'back')) return;
     if (inApps) {
       if (k === 'up') appSel = Math.max(0, appSel - 1);
       else if (k === 'down') appSel = Math.min(CATALOG.length - 1, appSel + 1);

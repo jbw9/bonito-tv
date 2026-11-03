@@ -84,8 +84,10 @@ App.screens.flappy = (() => {
     flash = Math.max(0, flash - dt * 2.5);
     if (mode === 'play') {
       const speed = SPEED[settings.speed] + Math.min(score, 40) * 5;
+      // Moving at the step's average speed keeps a flap the same height at any frame rate.
+      const vy0 = bird.vy;
       bird.vy = Math.min(MAX_FALL, bird.vy + GRAVITY * dt);
-      bird.y += bird.vy * dt;
+      bird.y += (vy0 + bird.vy) / 2 * dt;
       if (bird.y < TOP + R) {
         bird.y = TOP + R;
         bird.vy = 0;

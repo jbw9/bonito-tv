@@ -8,9 +8,9 @@ const Music = (() => {
   const BUTTONS = ['prev', 'toggle', 'next', 'speaker'];
   // Remote media keys, registered with the TV so they reach the launcher.
   const MEDIA = { 10252: 'toggle', 415: 'toggle', 19: 'toggle', 10233: 'next', 10232: 'prev' };
-  let token = null, expires = 0;
+  let token = null, expires = 0, refreshing = null, calmUntil = 0;
   let track = null, playing = false, status = '', heldByHide = false, shuffle = false, repeat = 'off';
-  let progress = 0, duration = 0, polledAt = 0;
+  let progress = 0, duration = 0, polledAt = 0, askedAt = 0;
   let btn = 1, logo = null;
 
   const img = new Image();
@@ -37,9 +37,11 @@ const Music = (() => {
   // working, so the latest is kept on the TV. It's tied to the config token it came
   // from, so logging in again with ./spotify-login.py takes over.
   function refresh() {
+    // One at a time, as two at once would both spend the same old refresh token.
+    if (refreshing) return refreshing;
     const saved = Platform.load('spotify-refresh', null);
     const rt = saved && saved.from === CONFIG.spotifyRefreshToken ? saved.token : CONFIG.spotifyRefreshToken;
-    return fetch('https://accounts.spotify.com/api/token', {
+    refreshing = fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(rt) + '&client_id=' + encodeURIComponent(CONFIG.spotifyClientId),
@@ -51,7 +53,9 @@ const Music = (() => {
         expires = Date.now() + (d.expires_in - 60) * 1000;
         if (d.refresh_token) Platform.save('spotify-refresh', { from: CONFIG.spotifyRefreshToken, token: d.refresh_token });
         return token;
-      });
+      })
+      .then(t => { refreshing = null; return t; }, err => { refreshing = null; throw err; });
+    return refreshing;
   }
 
   function getToken() {
@@ -77,7 +81,9 @@ const Music = (() => {
       });
   }
 
-  function api(method, path, body) {
+  function api(method, path, body, retried) {
+    // After a 429, nothing goes out until Spotify's wait is over, so it isn't extended.
+    if (Date.now() < calmUntil) return Promise.reject(new Error('BUSY, TRYING AGAIN SOON'));
     return getToken()
       .then(t => fetch(API + path, {
         method,
@@ -87,6 +93,16 @@ const Music = (() => {
       .then(r => {
         if (r.status === 200 && method === 'GET') return r.json();
         if (r.ok) return null;
+        // A token can stop working before it says it expires; a new one gets one go.
+        if (r.status === 401 && !retried) {
+          token = null;
+          return api(method, path, body, true);
+        }
+        if (r.status === 429) calmUntil = Date.now() + (parseInt(r.headers.get('Retry-After'), 10) || 5) * 1000;
+        // No active device (the TV's player dozed off, say): play on the picked speaker.
+        if (r.status === 404 && method === 'PUT' && path === '/me/player/play') {
+          return target().then(id => body ? api('PUT', path + '?device_id=' + id, body) : api('PUT', '/me/player', { device_ids: [id], play: true }));
+        }
         return r.json().catch(() => ({})).then(d => {
           throw new Error((d.error && d.error.message) || 'HTTP ' + r.status);
         });
@@ -112,24 +128,29 @@ const Music = (() => {
 
   function poll() {
     if (document.hidden) return;
-    api('GET', '/me/player').then(p => {
-      const t = p && p.item;
-      track = t && {
-        id: t.id,
-        name: t.name,
-        artist: t.artists[0].name,
-        artists: t.artists.map(a => a.name).join(', '),
-        album: t.album.name,
-        image: (t.album.images[0] || {}).url,
-      };
-      playing = !!(p && p.is_playing);
-      shuffle = !!(p && p.shuffle_state);
-      repeat = (p && p.repeat_state) || 'off';
-      progress = (p && p.progress_ms) || 0;
-      duration = (t && t.duration_ms) || 0;
-      polledAt = Date.now();
-      if (track) status = '';
-    }).catch(fail);
+    askedAt = Date.now();
+    api('GET', '/me/player').then(update).catch(fail);
+  }
+
+  // Also handed the jam's own reads of the player (js/jam.js), saving a request.
+  function update(p) {
+    askedAt = Date.now();
+    const t = p && p.item;
+    track = t && {
+      id: t.id,
+      name: t.name,
+      artist: t.artists[0].name,
+      artists: t.artists.map(a => a.name).join(', '),
+      album: t.album.name,
+      image: (t.album.images[0] || {}).url,
+    };
+    playing = !!(p && p.is_playing);
+    shuffle = !!(p && p.shuffle_state);
+    repeat = (p && p.repeat_state) || 'off';
+    progress = (p && p.progress_ms) || 0;
+    duration = (t && t.duration_ms) || 0;
+    polledAt = Date.now();
+    if (track) status = '';
   }
 
   // Without AbortSignal.timeout (older TVs' browsers), Spotify's player hands fetch its
@@ -175,12 +196,22 @@ const Music = (() => {
     document.head.appendChild(s);
   }
 
-  function playOnEcho() {
+  function echoId() {
     return api('GET', '/me/player/devices').then(d => {
       const dev = d.devices.find(x => x.type === 'Speaker');
       if (!dev) throw new Error('ECHO DOT NOT FOUND');
-      return play(dev.id);
+      return dev.id;
     });
+  }
+
+  function playOnEcho() {
+    return echoId().then(play);
+  }
+
+  // The device of the speaker picked on the TV.
+  function target() {
+    if (speaker() === 'echo') return echoId();
+    return tvId ? Promise.resolve(tvId) : Promise.reject(new Error('TV PLAYER NOT READY'));
   }
 
   function speaker() {
@@ -264,7 +295,8 @@ const Music = (() => {
     }
     document.addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', onVisibility);
-    setInterval(poll, 5000);
+    // Every 5s or so, unless the jam has just read the player for us.
+    setInterval(() => { if (Date.now() - askedAt > 6000) poll(); }, 1000);
   }
 
   // The home screen's controls row: back, play/pause, next, speaker. Returns false for
@@ -371,5 +403,5 @@ const Music = (() => {
     if (text) drawText(g, text, x, cy - 3.5 * cell, cell, playing ? ink[0] : ink[1], { style: 'thin' });
   }
 
-  return { start, draw, key, enabled, api, catalogToken, hold, now, poll, act: name => actions[name]() };
+  return { start, draw, key, enabled, api, catalogToken, hold, now, poll, update, act: name => actions[name]() };
 })();

@@ -121,8 +121,10 @@ App.screens.dino = (() => {
     if (mode === 'play') {
       speed = SPEED[settings.speed] * (1 + Math.min(score, 1500) / 1500 * 0.6);
       if (dino.y < GROUND || dino.vy < 0) {
+        // Moving at the step's average speed keeps a jump the same height at any frame rate.
+        const vy0 = dino.vy;
         dino.vy += GRAVITY * (dino.duck ? DROP : 1) * dt;
-        dino.y += dino.vy * dt;
+        dino.y += (vy0 + dino.vy) / 2 * dt;
         if (dino.y >= GROUND) {
           dino.y = GROUND;
           dino.vy = 0;

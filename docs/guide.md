@@ -328,7 +328,7 @@ Object.assign(window.CONFIG, {
 });
 ```
 
-To add a design, add an entry to `DESIGNS` in `app/js/designs.js`.
+To add a design, add an entry to `DESIGNS` in `app/js/designs.js` (its colours) and its layout in `app/js/home.js`.
 
 ## Common problems
 

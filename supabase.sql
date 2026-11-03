@@ -36,18 +36,35 @@ create table if not exists public.jam (
 create index if not exists jam_code_id on public.jam (code, id);
 alter table public.jam drop constraint if exists jam_kind_check;
 alter table public.jam add constraint jam_kind_check check (kind in ('search', 'add', 'edit', 'state'));
+-- Answers are a page of songs at most and the state a queue's worth, so this is plenty.
+alter table public.jam drop constraint if exists jam_results_size;
+alter table public.jam add constraint jam_results_size check (octet_length(results::text) <= 262144);
+-- One 'state' row per room, so the TV and phones can't end up on different ones.
+delete from public.jam a using public.jam b where a.kind = 'state' and b.kind = 'state' and a.code = b.code and a.id > b.id;
+create unique index if not exists jam_one_state on public.jam (code) where kind = 'state';
 alter table public.jam enable row level security;
 drop policy if exists "jam is shared" on public.jam;
 drop policy if exists "jam is per room" on public.jam;
-create policy "jam is per room" on public.jam for all to anon
+drop policy if exists "jam is read per room" on public.jam;
+drop policy if exists "jam is added to per room" on public.jam;
+drop policy if exists "jam is answered per room" on public.jam;
+create policy "jam is read per room" on public.jam for select to anon
+  using (code = current_setting('request.headers', true)::json ->> 'x-room');
+-- Rows start unanswered; afterwards only `results` can change (see the grants below).
+create policy "jam is added to per room" on public.jam for insert to anon
+  with check (code = current_setting('request.headers', true)::json ->> 'x-room' and results is null);
+create policy "jam is answered per room" on public.jam for update to anon
   using (code = current_setting('request.headers', true)::json ->> 'x-room')
   with check (code = current_setting('request.headers', true)::json ->> 'x-room');
 -- Read, add and answer only. Requests are answered within seconds, so they're cleared
--- after a day; each room's 'state' row stays.
+-- after a day. A room's 'state' row stays while its TV is around: the TV rewrites it
+-- every minute it's on (results.at, in ms) and makes a new one at start if it's gone.
 revoke all on public.jam from anon;
-grant select, insert, update on public.jam to anon;
+grant select, insert on public.jam to anon;
+grant update (results) on public.jam to anon;
 create extension if not exists pg_cron with schema pg_catalog;
-select cron.schedule('jam-cleanup', '17 * * * *', $$delete from public.jam where kind <> 'state' and created_at < now() - interval '1 day'$$);
+select cron.schedule('jam-cleanup', '17 * * * *', $$delete from public.jam where created_at < now() - interval '1 day' and (kind <> 'state'
+  or coalesce(substring(results ->> 'at' from '^[0-9]{1,15}$')::bigint, 0) < extract(epoch from now() - interval '90 days') * 1000)$$);
 
 -- Ideas board on the website (index.html): anyone can post an idea and vote for one.
 -- Votes move one at a time, through vote_idea and unvote_idea. To take down spam, set `hidden`

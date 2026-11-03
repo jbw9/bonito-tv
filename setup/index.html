@@ -7,7 +7,7 @@
   <title>Set up your TV</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <style>
     :root { --bg: #121212; --card: #1d1d1d; --line: #2c2c2c; --ink: #fff; --sub: #b3b3b3; --dim: #727272; --green: #1ed760; --red: #ff5a5f; }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -121,13 +121,14 @@
   </div>
 
   <script>
-    // The TV's side is App.screens.setup in app/js/settings.js. Settings go over the same
-    // Supabase Realtime room as the phone remote (app/js/remote.js), and the TV only takes
-    // them while its Phone setup screen is open. The Spotify login is PKCE, done here in
-    // the browser; only the resulting refresh token goes to the TV.
+    // The TV's side is App.screens.setup in app/js/settings.js. Settings go over Supabase
+    // Realtime like the phone remote (app/js/remote.js), on a channel named by the key
+    // after # in the TV's setup QR code, so guests in the room never see them; the TV
+    // only takes them while its Phone setup screen is open. The Spotify login is PKCE,
+    // done here in the browser; only the resulting refresh token goes to the TV.
     const SUPABASE = 'https://jbvkjvdthuzofvmhwctv.supabase.co';
     const KEY = 'sb_publishable_hbxcjbYF5H8py5gGLokxPg_tD9nGsNl';
-    const SCOPES = 'streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
+    const SCOPES = 'streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read';
     const REDIRECT = location.origin + location.pathname;
     // The layouts in app/js/home.js, with the website's screenshots of them.
     const DESIGNS = [
@@ -150,6 +151,15 @@
         if (asked) localStorage.setItem('jam-room', asked);
         return asked || localStorage.getItem('jam-room') || '';
       } catch (e) { return asked; }
+    })();
+
+    // Kept per room, as the Spotify login comes back to this page without the #.
+    const SETUP_KEY = (() => {
+      const asked = /^#([a-z0-9]{8,32})$/.exec(location.hash);
+      try {
+        if (asked) localStorage.setItem('setup-key-' + ROOM, asked[1]);
+        return asked ? asked[1] : localStorage.getItem('setup-key-' + ROOM) || '';
+      } catch (e) { return asked ? asked[1] : ''; }
     })();
 
     let units = store.get('units', 'fahrenheit'), designKey = store.get('design', 'bonito');
@@ -243,8 +253,9 @@
     }
 
     // ---- the TV ----------------------------------------------------------------------
-    const TOPIC = 'realtime:tv-' + ROOM;
-    let ws = null, linked = false, ref = 0, tv = null, waiting = null;
+    // A TV from before setup had its own channel shows a code without a key.
+    const TOPIC = SETUP_KEY ? 'realtime:setup-' + SETUP_KEY : 'realtime:tv-' + ROOM;
+    let ws = null, linked = false, ref = 0, tv = null, waiting = null, heardAt = 0;
 
     function raw(m) {
       m.ref = String(++ref);
@@ -268,8 +279,10 @@
 
     function connect() {
       ws = new WebSocket(SUPABASE.replace(/^http/, 'ws') + '/realtime/v1/websocket?vsn=1.0.0&apikey=' + KEY);
+      heardAt = Date.now();
       ws.onopen = () => raw({ topic: TOPIC, event: 'phx_join', payload: { config: { broadcast: { self: false }, presence: { key: '' }, private: false } } });
       ws.onmessage = m => {
+        heardAt = Date.now();
         const data = JSON.parse(m.data);
         if (data.event === 'phx_reply' && data.topic === TOPIC && data.payload.status === 'ok' && !linked) {
           linked = true;
@@ -288,7 +301,20 @@
         setTimeout(connect, 1500);
       };
     }
-    setInterval(() => { if (ws && ws.readyState === 1) raw({ topic: 'phoenix', event: 'heartbeat', payload: {} }); }, 25000);
+    // A socket silent past a heartbeat's answer died while the phone was elsewhere (the
+    // Spotify dashboard, say), though it may still look open, and may never say it closed.
+    function revive() {
+      if (!ws || ws.readyState !== 1 || Date.now() - heardAt < 30000) return;
+      ws.onclose = null;
+      ws.close();
+      linked = false;
+      connect();
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && ROOM) revive(); });
+    setInterval(() => {
+      revive();
+      if (ws && ws.readyState === 1) raw({ topic: 'phoenix', event: 'heartbeat', payload: {} });
+    }, 25000);
     setInterval(renderStatus, 2000);
 
     $('send').onclick = () => {

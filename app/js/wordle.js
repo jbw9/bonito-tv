@@ -84,6 +84,8 @@ const WordleSolo = (() => {
   function submit() {
     if (typed.length < 5) return say('NOT ENOUGH LETTERS', 1.5);
     if (!isWordleWord(typed)) return say('NOT IN WORD LIST', 1.5);
+    // A guess typed fast on a phone can land before the last row has turned over.
+    if (pending) colorKeys();
     const m = wordleMarks(answer, typed);
     guesses.push(typed);
     marks.push(m);
@@ -117,7 +119,10 @@ const WordleSolo = (() => {
 
   // The keyboard catches up once the row has turned over.
   function update() {
-    if (!pending || clock - revealAt < REVEAL * 5) return;
+    if (pending && clock - revealAt >= REVEAL * 5) colorKeys();
+  }
+
+  function colorKeys() {
     const { guess, m } = pending;
     for (let i = 0; i < 5; i++) {
       if (RANK[m[i]] > (RANK[letters[guess[i]]] || 0)) letters[guess[i]] = m[i];

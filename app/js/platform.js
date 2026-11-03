@@ -58,7 +58,7 @@ const Platform = (() => {
   // In a TV's browser only the games and screens drawn here work; the preview shows
   // everything, with two HDMI inputs.
   function isAvailable(app) {
-    if (app.game) return true;
+    if (isScreen(app)) return true;
     if (app.hdmi) return isTV ? !!hdmiSources[app.hdmi] : !android && !web && app.hdmi <= 2;
     if (web) return false;
     return !(isTV || android) || !scanned || !!installed[app.key];
@@ -171,6 +171,8 @@ const Platform = (() => {
       if (g.results && g.results.length) return { lat: g.results[0].latitude, lon: g.results[0].longitude };
     }
     const ip = await getJSON('https://ipapi.co/json/');
+    // ipapi answers some failures with a 200 and no position; don't keep that as the place.
+    if (ip.latitude == null) throw new Error('no location');
     return { lat: ip.latitude, lon: ip.longitude };
   }
 

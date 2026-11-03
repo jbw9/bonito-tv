@@ -162,9 +162,13 @@ App.screens.splash = (() => {
       t += dt;
       if (launched || t < HOLD) return;
       launched = true;
+      const mine = app;
       Platform.launch(app).then(result => {
         if (result === 'ok') return;
-        if (result === 'input') return App.go('input', app);
+        // Back while the TV was switching source: the launcher is up again, so the
+        // input mustn't cover it.
+        const left = App.current !== screen || app !== mine;
+        if (result === 'input') return left ? Platform.hideInput() : App.go('input', app);
         status = result === 'preview' ? 'ON A TV THIS OPENS THE APP' : 'COULD NOT OPEN';
         setTimeout(() => { if (App.current === screen) App.home(); }, 1800);
       });
@@ -269,25 +273,27 @@ function boot() {
 
   let last = performance.now();
   function frame(now) {
+    // Asked for first, so one bad frame can't freeze the screen for good.
+    requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     clock += dt;
     if (Show.on) Show.update(dt);
     // Not over an HDMI input, which would stay up after Back, or YouTube, whose key
     // presses never reach the launcher.
-    const busy = [App.screens.popeyes, App.screens.splash, App.screens.input, App.screens.youtube].indexOf(App.current) >= 0;
+    const busy = [App.screens.popeyes, App.screens.splash, App.screens.input, App.screens.youtube, App.screens.spotify].indexOf(App.current) >= 0;
     if (now - lastKey > 10 * 60e3 && !busy) App.go('popeyes');
     App.current.update(dt);
     App.current.draw(ctx);
     // Home draws it itself, with the controls row.
     // The Popeyes menu board stays clear of overlays.
     const bare = App.current === App.screens.splash || App.current === App.screens.popeyes;
-    if (!bare && App.current !== App.screens.home) Music.draw(ctx);
+    if (!bare && App.current !== App.screens.home && App.current !== App.screens.spotify) Music.draw(ctx);
     if (!bare) Jam.draw(ctx);
     Phones.draw(ctx);
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 }
 
-window.addEventListener('load', boot);
+// Not 'load', which waits for every image (the Popeyes photos alone are megabytes).
+document.addEventListener('DOMContentLoaded', boot);

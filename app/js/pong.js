@@ -113,7 +113,10 @@ App.screens.pong = (() => {
       if (timer <= 0) mode = 'play';
     } else if (mode === 'play') {
       movePaddles(dt);
-      for (let i = 0; i < 3 && mode === 'play'; i++) moveBall(dt / 3);
+      // Steps no longer than the ball's radius, so a fast ball on a slow TV can't jump
+      // the strip in front of a paddle where it gets returned.
+      const n = Math.max(3, Math.ceil(ball.speed * dt / BALL_R));
+      for (let i = 0; i < n && mode === 'play'; i++) moveBall(dt / n);
     } else if (mode === 'over') {
       timer -= dt;
       if (timer <= 0) toLobby();

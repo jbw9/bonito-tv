@@ -7,7 +7,7 @@
   <title>Jam</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <style>
     :root {
       --bg: #121212;
@@ -316,7 +316,8 @@
     // A share link from the Spotify app: a song is looked up, an album or playlist opened.
     const LINK = /(track|album|playlist)[/:]([A-Za-z0-9]{22})/;
     let state = null, lastJson = '', searchSeq = 0, debounce = null, toastTimer = null, gesture = false, pendingEdits = 0;
-    let topSongs = null, topAsked = 0, browsing = null;
+    let topSongs = null, topAsked = 0, browsing = null, pushedAt = 0, loadedAt = 0, reportedAt = 0;
+    const answered = {}; // request id -> its check, run as soon as the TV says it's done
     const addedUris = new Set();
     const tints = {};
 
@@ -329,7 +330,7 @@
 
     function art(url, cls) {
       const e = el(url ? 'img' : 'div', cls || 'art');
-      if (url) { e.src = url; e.alt = ''; }
+      if (url) { e.loading = 'lazy'; e.src = url; e.alt = ''; }
       return e;
     }
 
@@ -374,26 +375,43 @@
       }).then(rows => rows[0].id);
     }
 
-    // The TV checks for requests every second and writes its answer to `results`.
+    // The TV writes its answer to `results`, and says so over the socket when it can
+    // (pushedAt), so the row is then only read now and then in case that was missed.
     function answer(id) {
       const started = Date.now();
       return new Promise((resolve, reject) => {
-        (function check() {
+        let timer = null, reading = false, again = false;
+        const check = answered[id] = () => {
+          clearTimeout(timer);
+          if (reading) return void (again = true);
+          reading = true;
           fetch(REST + 'jam?select=results&id=eq.' + id, { headers: { apikey: KEY, 'x-room': ROOM } })
             .then(r => r.json())
             .then(rows => {
+              reading = false;
               const res = rows[0] && rows[0].results;
+              const late = Date.now() - started > 12000;
+              if (res || late) delete answered[id];
               if (res && res.error) return reject(new Error(res.error));
               if (res) return resolve(res);
-              if (Date.now() - started > 12000) return reject(new Error("The TV isn't answering"));
-              setTimeout(check, 300);
-            }, reject);
-        })();
+              if (late) return reject(new Error("The TV isn't answering"));
+              if (again) return check(again = false);
+              timer = setTimeout(check, Date.now() - pushedAt < 70000 ? 1000 : 300);
+            }, err => {
+              delete answered[id];
+              reject(err);
+            });
+        };
+        check();
       });
     }
 
+    // The TV reads the table now and then; a nudge over the socket gets it to look now.
     function request(row) {
-      return insert(row).then(answer);
+      return insert(row).then(id => {
+        send('jam-request');
+        return answer(id);
+      });
     }
 
     function tvOn() {
@@ -776,7 +794,13 @@
       ['Chill', [['37i9dQZF1DX4WYpdgoIcn6', 'Chill Hits'], ['37i9dQZF1DWWQRwui0ExPn', 'lofi beats'], ['37i9dQZF1DX4sWSpwq3LiO', 'Peaceful Piano'], ['37i9dQZF1DWZeKCadgRdKQ', 'Deep Focus']]],
       ['Charts and genres', [['37i9dQZEVXbLRQDuF5jeBp', 'Top 50 USA'], ['37i9dQZEVXbMDoHDwVN2tF', 'Top 50 Global'], ['37i9dQZF1DX0XUsuxWHRQd', 'RapCaviar'], ['37i9dQZF1DX10zKzsJ2jva', 'Viva Latino'], ['37i9dQZF1DX1lVhptIYRda', 'Hot Country']]],
     ];
-    const covers = {};
+    // Remembered for a day, saving a score of lookups each time the page opens.
+    const covers = (() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem('jam-covers'));
+        return saved && Date.now() - saved.at < 864e5 ? saved.urls : {};
+      } catch (e) { return {}; }
+    })();
 
     function loadTop() {
       if (topSongs || !tvOn() || Date.now() - topAsked < 30000) return;
@@ -797,6 +821,10 @@
           .then(d => {
             covers[id] = d.thumbnail_url;
             e.replaceWith(art(covers[id], cls));
+            try {
+              const saved = JSON.parse(localStorage.getItem('jam-covers'));
+              localStorage.setItem('jam-covers', JSON.stringify({ at: saved && Date.now() - saved.at < 864e5 ? saved.at : Date.now(), urls: covers }));
+            } catch (e) {}
           })
           .catch(() => {});
       }
@@ -962,32 +990,38 @@
     }
 
     function loadState() {
+      loadedAt = Date.now();
       return fetch(REST + 'jam?select=results&kind=eq.state&code=eq.' + ROOM, { headers: { apikey: KEY, 'x-room': ROOM } })
         .then(r => r.json())
-        .then(rows => {
-          const res = (rows[0] && rows[0].results) || null;
-          // Nothing changes before the TV has applied an edit, and nothing is redrawn
-          // under a finger. The song's position moves every report, so it only
-          // updates the player.
-          if (pendingEdits) return;
-          const json = JSON.stringify(Object.assign({}, res, { playback: undefined, at: undefined }));
-          if (state && res) {
-            state.playback = res.playback;
-            state.at = res.at;
-          }
-          renderDevice();
-          renderPlayback();
-          loadTop();
-          if (json === lastJson || gesture) return;
-          lastJson = json;
-          state = res;
-          renderNow();
-          renderChips();
-          renderQueue();
-          renderMini();
-          renderPlayback();
-        })
+        .then(rows => showState((rows[0] && rows[0].results) || null))
         .catch(() => {});
+    }
+
+    // From the state row, or sent over the socket by the TV as it changes.
+    function showState(res) {
+      // Nothing changes before the TV has applied an edit, and nothing is redrawn
+      // under a finger. The song's position moves every report, so it only
+      // updates the player.
+      if (pendingEdits) return;
+      // A slow read of the row mustn't undo a newer report from the socket.
+      if (res && res.at < reportedAt) return;
+      if (res) reportedAt = res.at;
+      const json = JSON.stringify(Object.assign({}, res, { playback: undefined, at: undefined }));
+      if (state && res) {
+        state.playback = res.playback;
+        state.at = res.at;
+      }
+      renderDevice();
+      renderPlayback();
+      loadTop();
+      if (json === lastJson || gesture) return;
+      lastJson = json;
+      state = res;
+      renderNow();
+      renderChips();
+      renderQueue();
+      renderMini();
+      renderPlayback();
     }
 
     $('query').addEventListener('input', onQuery);
@@ -1003,7 +1037,7 @@
     // presses land in a tenth of a second, where request rows take a second or more.
     // The TV broadcasts what it's showing; phones send presses and picks back.
     const TOPIC = 'realtime:tv-' + ROOM;
-    let ws = null, linked = false, wsRef = 0, tv = null, wantSeat = false, tab = 'remote';
+    let ws = null, linked = false, wsRef = 0, tv = null, wantSeat = false, tab = 'remote', heardAt = 0, wsFails = 0;
     const ME = (() => {
       try {
         let id = localStorage.getItem('jam-id');
@@ -1026,33 +1060,61 @@
     function connect() {
       if (ws) return;
       ws = new WebSocket(SUPABASE.replace(/^http/, 'ws') + '/realtime/v1/websocket?vsn=1.0.0&apikey=' + KEY);
+      heardAt = Date.now();
       ws.onopen = () => raw({ topic: TOPIC, event: 'phx_join', payload: { config: { broadcast: { self: false }, presence: { key: '' }, private: false } } });
       ws.onmessage = m => {
+        heardAt = Date.now();
         const msg = JSON.parse(m.data);
+        const event = msg.event === 'broadcast' && msg.payload.event, p = msg.payload && msg.payload.payload;
         if (msg.event === 'phx_reply' && msg.topic === TOPIC && msg.payload.status === 'ok' && !linked) {
           linked = true;
+          wsFails = 0;
           send('hello', { app: null });
-        } else if (msg.event === 'broadcast' && msg.payload.event === 'state') {
-          tv = msg.payload.payload;
+        } else if (msg.topic === TOPIC && (msg.event === 'phx_error' || msg.event === 'phx_close')) {
+          ws.close(); // the server dropped the channel: a fresh socket joins it again
+        } else if (event === 'state') {
+          tv = p;
           tv.seen = Date.now();
           renderGames();
+        } else if (event === 'jam-state') {
+          pushedAt = Date.now();
+          showState(p);
+        } else if (event === 'jam-answer' && p && answered[p.id]) {
+          answered[p.id]();
         }
       };
       ws.onclose = () => {
         ws = null;
         linked = false;
-        setTimeout(connect, document.hidden ? 8000 : 1500);
+        // Doubling to a minute while Realtime keeps refusing, so a page left open can't
+        // reconnect thousands of times a day against the project's quota.
+        setTimeout(connect, Math.min((document.hidden ? 8000 : 1500) * 2 ** wsFails++, 60000));
       };
     }
 
-    // A locked phone's socket can die quietly; coming back reconnects straight away.
+    // A locked phone's socket can die quietly, still looking open and never saying it
+    // closed. Heartbeats are answered every 25s, so one silent for longer is replaced.
+    function revive() {
+      if (!ws || (ws.readyState === 1 && Date.now() - heardAt < 30000)) return;
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+      linked = false;
+    }
+    // Coming back reconnects straight away and catches up on the jam.
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) return;
-      if (ws && ws.readyState > 1) ws = null;
+      if (document.hidden || !ROOM) return;
+      if (ws && ws.readyState !== 0) revive();
       connect();
       send('hello', { app: null });
+      loadState();
     });
-    setInterval(() => { if (ws && ws.readyState === 1) raw({ topic: 'phoenix', event: 'heartbeat', payload: {} }); }, 25000);
+    setInterval(() => {
+      if (ws && ws.readyState === 1 && Date.now() - heardAt > 60000) {
+        revive();
+        connect();
+      } else if (ws && ws.readyState === 1) raw({ topic: 'phoenix', event: 'heartbeat', payload: {} });
+    }, 25000);
 
     // The TV re-sends its state at least every 20 seconds while the launcher is open.
     function tvLive() {
@@ -1531,7 +1593,11 @@
       renderNow();
       renderLibrary();
       loadState();
-      setInterval(loadState, 2500);
+      // While the TV sends its state over the socket, the row is a backstop.
+      setInterval(() => {
+        if (document.hidden || (Date.now() - pushedAt < 70000 && Date.now() - loadedAt < 20000)) return;
+        loadState();
+      }, 2500);
       setInterval(renderPlayback, 500);
     }
   </script>

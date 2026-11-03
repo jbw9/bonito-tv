@@ -17,6 +17,7 @@ App.screens.trivia = (() => {
   function startRound() {
     if (!party.begin()) return;
     party.players.forEach(p => { p.score = 0; });
+    wrapped = {};
     mode = 'loading';
     fetch(API)
       .then(r => r.json())
@@ -98,9 +99,13 @@ App.screens.trivia = (() => {
     }
   }
 
-  // Wraps to lines no wider than `max` at the current font.
+  // Wraps to lines no wider than `max` at the current font. Kept per question, since
+  // measuring every word every frame is slow on a TV.
+  let wrapped = {};
   function wrap(g, text, max) {
-    const lines = [];
+    const key = g.font + '|' + max + '|' + text;
+    if (wrapped[key]) return wrapped[key];
+    const lines = wrapped[key] = [];
     let line = '';
     text.split(' ').forEach(word => {
       const tryLine = line ? line + ' ' + word : word;

@@ -17,7 +17,8 @@ App.screens.ttt = (() => {
 
   // Best move for `seat` by full search: the board is small enough to try everything.
   function negamax(b, seat) {
-    if (outcome(b)) return { score: outcome(b).draw ? 0 : -1 }; // the last mover won
+    const o = outcome(b);
+    if (o) return { score: o.draw ? 0 : -1 }; // the last mover won
     let best = { score: -2, move: -1 };
     for (let i = 0; i < 9; i++) {
       if (b[i] != null) continue;
@@ -32,7 +33,10 @@ App.screens.ttt = (() => {
   // Plays perfectly most of the time, so it can be beaten now and then.
   function cpuMove() {
     const free = board.map((c, i) => (c == null ? i : -1)).filter(i => i >= 0);
-    place(turn, Math.random() < 0.25 ? free[Math.floor(Math.random() * free.length)] : negamax(board.slice(), turn).move);
+    // Every opening draws with perfect play, and searching from an empty board stalls a
+    // slow TV for most of a second, so the CPU opens anywhere.
+    const random = free.length === 9 || Math.random() < 0.25;
+    place(turn, random ? free[Math.floor(Math.random() * free.length)] : negamax(board.slice(), turn).move);
   }
 
   function newBoard() {

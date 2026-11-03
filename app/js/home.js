@@ -59,7 +59,7 @@ App.screens.home = (() => {
     else if (row.connect) return;
     else {
       remember(row.app);
-      if (row.app.game) App.go(row.app.key);
+      if (isScreen(row.app)) App.go(row.app.key);
       else App.go('splash', { app: row.app });
     }
   }
@@ -278,8 +278,9 @@ App.screens.home = (() => {
       dusk: { tint: ['soft-light', 'rgba(255,125,60,0.6)'], clock: ['rgba(255,242,236,0.95)', 'rgba(255,178,168,0.55)'] },
     };
     const TILE = 112, GAP = 26, DOCK_Y = 812, CARD_W = 300, CARD_H = 140, CARD_Y = 618;
-    let scene = null, sceneKey = '', rsel = 0, dockOff = null, loaded = 0;
+    let scene = null, sceneKey = '', rsel = 0, dockOff = null, loaded = 0, face = null, faceKey = '';
 
+    // Fetched the first time Horizon shows, not on every TV at boot.
     const photo = new Image(), mask = new Image();
     [photo, mask].forEach(img => {
       img.onload = () => {
@@ -287,8 +288,6 @@ App.screens.home = (() => {
         sceneKey = '';
       };
     });
-    photo.src = 'img/horizon/mountains.jpg';
-    mask.src = 'img/horizon/mountains-mask.png';
 
     function period(h) {
       if (h >= 20 || h < 5) return 'night';
@@ -361,13 +360,10 @@ App.screens.home = (() => {
       return recent.length ? { label: 'Jump back in', apps: recent.slice(0, 4) } : { label: 'Try these', apps: ['youtube', 'flappy', 'wordle', 'trivia'].map(k => playableApps().find(a => a.key === k)).filter(Boolean) };
     }
 
-    function draw(g) {
-      const now = new Date();
-      const p = period(now.getHours());
-      if (sceneKey !== p) {
-        scene = build(p);
-        sceneKey = p;
-      }
+    // Everything above the cards changes once a minute at most, so it's painted into
+    // `face` then and each frame is one copy: a 400px clock, shadowed text and two
+    // full-screen layers are too much to redraw 60 times a second on a TV.
+    function paintFace(g, now, p, date, sky, label) {
       g.drawImage(scene.back, 0, 0);
 
       // The clock, behind the peak.
@@ -389,8 +385,6 @@ App.screens.home = (() => {
       g.font = font(500, 30);
       g.textBaseline = 'middle';
       g.fillStyle = '#ffffff';
-      const date = DAY_NAMES[now.getDay()] + ' ' + now.getDate() + ' ' + MONTH_NAMES[now.getMonth()];
-      const sky = weather ? weather.temp + '°   ' + skyWords(weather) : '';
       const dw = g.measureText(date).width, sw = weather ? g.measureText(sky).width + 56 : 0;
       let x = W / 2 - (dw + sw) / 2;
       g.textAlign = 'left';
@@ -416,11 +410,36 @@ App.screens.home = (() => {
         g.fill();
       }
 
-      // Recently opened, on glass cards.
-      const c = cards();
       g.font = font(600, 28);
       g.fillStyle = '#ffffff';
-      shadowText(g, c.label, 120, CARD_Y - 30);
+      shadowText(g, label, 120, CARD_Y - 30);
+    }
+
+    function draw(g) {
+      const now = new Date();
+      const p = period(now.getHours());
+      if (!photo.src) {
+        photo.src = 'img/horizon/mountains.jpg';
+        mask.src = 'img/horizon/mountains-mask.png';
+      }
+      if (sceneKey !== p) {
+        scene = build(p);
+        sceneKey = p;
+        faceKey = '';
+      }
+      const date = DAY_NAMES[now.getDay()] + ' ' + now.getDate() + ' ' + MONTH_NAMES[now.getMonth()];
+      const sky = weather ? weather.temp + '°   ' + skyWords(weather) : '';
+      const c = cards(), fk = timeText(now, true) + '|' + date + '|' + sky + '|' + c.label;
+      if (fk !== faceKey) {
+        faceKey = fk;
+        if (!face) face = makeCanvas(W, H, () => {});
+        paintFace(face.getContext('2d'), now, p, date, sky, c.label);
+      }
+      g.drawImage(face, 0, 0);
+
+      // Recently opened, on glass cards.
+      g.textBaseline = 'middle';
+      g.textAlign = 'left';
       c.apps.forEach((app, i) => {
         const cx = 120 + i * (CARD_W + 24), on = focus === 'recent' && i === rsel;
         glass(g, scene.blur, cx, CARD_Y, CARD_W, CARD_H, 22, on ? 'rgba(255,255,255,0.34)' : null);
@@ -521,7 +540,10 @@ App.screens.home = (() => {
     const STEP = 250, SCALE_X = 120, SCALE_Y = 690, SCALE_W = W - 240, SCALE_H = 170;
     const CLOCK_X = W - 310, CLOCK_Y = 360, CLOCK_R = 190, INFO_X = 860;
 
-    const panel = makeCanvas(W, H, b => {
+    // The panel, with everything on it that never moves: the grille, the clock face
+    // and the knobs' bodies, whose soft shadows are slow to draw. Made on first show.
+    let panel = null;
+    const makePanel = () => makeCanvas(W, H, b => {
       const grad = b.createLinearGradient(0, 0, 0, H);
       grad.addColorStop(0, '#efece6');
       grad.addColorStop(1, '#dcd8cf');
@@ -541,9 +563,12 @@ App.screens.home = (() => {
           b.fill();
         }
       }
+      drawFace(b);
+      knobBody(b, W - 360, 975, 40);
+      knobBody(b, W - 200, 975, 56);
     });
 
-    function knob(g, x, y, r, turn) {
+    function knobBody(g, x, y, r) {
       g.save();
       g.shadowColor = 'rgba(0,0,0,0.25)';
       g.shadowBlur = 18;
@@ -556,6 +581,9 @@ App.screens.home = (() => {
       g.arc(x, y, r, 0, Math.PI * 2);
       g.fill();
       g.restore();
+    }
+
+    function knob(g, x, y, r, turn) {
       g.strokeStyle = INK;
       g.lineWidth = 5;
       g.lineCap = 'round';
@@ -575,7 +603,7 @@ App.screens.home = (() => {
       g.stroke();
     }
 
-    function drawClock(g, now) {
+    function drawFace(g) {
       g.save();
       g.shadowColor = 'rgba(0,0,0,0.18)';
       g.shadowBlur = 30;
@@ -595,6 +623,9 @@ App.screens.home = (() => {
         g.lineTo(CLOCK_X + Math.sin(a) * CLOCK_R * 0.93, CLOCK_Y - Math.cos(a) * CLOCK_R * 0.93);
         g.stroke();
       }
+    }
+
+    function drawClock(g, now) {
       const s = now.getSeconds() + now.getMilliseconds() / 1000, m = now.getMinutes() + s / 60, h = now.getHours() % 12 + m / 60;
       hand(g, h / 12 * Math.PI * 2, CLOCK_R * 0.52, 12, INK);
       hand(g, m / 60 * Math.PI * 2, CLOCK_R * 0.78, 8, INK);
@@ -613,6 +644,7 @@ App.screens.home = (() => {
     }
 
     function draw(g) {
+      if (!panel) panel = makePanel();
       g.drawImage(panel, 0, 0);
       const now = new Date(), h = now.getHours();
       g.textBaseline = 'alphabetic';
@@ -711,7 +743,35 @@ App.screens.home = (() => {
 
   const panorama = (() => {
     const LIST_X = 110, LIST_Y = 500, ROW_H = 96, SHOWN = 5;
-    let cat = 0, strip = 0, catAt = 0, items = {}, glowAt = 0, glowKey = '';
+    let cat = 0, strip = 0, catAt = 0, items = {}, glowAt = 0, glowKey = '', glow = null, lifted = null, liftedSrc = null;
+
+    // A full-screen gradient and a 50px shadow blur are slow on a TV, and only change
+    // with the pick, so each is drawn into its own canvas then.
+    function paintGlow(color) {
+      if (!glow) glow = makeCanvas(W, H, () => {});
+      const b = glow.getContext('2d');
+      const grad = b.createRadialGradient(W * 0.8, H * 0.7, 0, W * 0.8, H * 0.7, 950);
+      const [r, gr, bl] = hexRgb(color);
+      grad.addColorStop(0, 'rgba(' + r + ',' + gr + ',' + bl + ',0.42)');
+      grad.addColorStop(1, 'rgba(' + r + ',' + gr + ',' + bl + ',0)');
+      b.clearRect(0, 0, W, H);
+      b.fillStyle = grad;
+      b.fillRect(0, 0, W, H);
+    }
+
+    function liftedTile(app) {
+      const t = ICONS.tile(app, 300);
+      if (t !== liftedSrc) {
+        liftedSrc = t;
+        lifted = makeCanvas(500, 500, b => {
+          b.shadowColor = 'rgba(0,0,0,0.5)';
+          b.shadowBlur = 50;
+          b.shadowOffsetY = 20;
+          b.drawImage(t, 100, 100);
+        });
+      }
+      return lifted;
+    }
 
     function draw(g) {
       const m = menu();
@@ -726,14 +786,11 @@ App.screens.home = (() => {
       if (key !== glowKey) {
         glowKey = key;
         glowAt = clock;
+        paintGlow(it.app.color === '#F4F6F8' ? '#5b6cff' : it.app.color);
       }
-      const glow = g.createRadialGradient(W * 0.8, H * 0.7, 0, W * 0.8, H * 0.7, 950);
-      const [r, gr, b] = hexRgb(it.app.color === '#F4F6F8' ? '#5b6cff' : it.app.color);
-      const a = 0.42 * Math.min(1, (clock - glowAt) * 2.5);
-      glow.addColorStop(0, 'rgba(' + r + ',' + gr + ',' + b + ',' + a + ')');
-      glow.addColorStop(1, 'rgba(' + r + ',' + gr + ',' + b + ',0)');
-      g.fillStyle = glow;
-      g.fillRect(0, 0, W, H);
+      g.globalAlpha = Math.min(1, (clock - glowAt) * 2.5);
+      g.drawImage(glow, 0, 0);
+      g.globalAlpha = 1;
 
       g.textBaseline = 'alphabetic';
       g.textAlign = 'left';
@@ -784,14 +841,7 @@ App.screens.home = (() => {
       if (it.connect) {
         const qr = phoneQr(340);
         g.drawImage(qr, W - 150 - qr.width, 470);
-      } else if (!it.settings) {
-        g.save();
-        g.shadowColor = 'rgba(0,0,0,0.5)';
-        g.shadowBlur = 50;
-        g.shadowOffsetY = 20;
-        g.drawImage(ICONS.tile(it.app, 300), W - 450, 470);
-        g.restore();
-      }
+      } else if (!it.settings) g.drawImage(liftedTile(it.app), W - 550, 370);
 
       Music.draw(g, focus === 'music');
     }
@@ -820,15 +870,20 @@ App.screens.home = (() => {
   const mediabar = (() => {
     const CAT_X = 400, CAT_Y = 210, CAT_GAP = 250, ITEM_Y = 420, ITEM_H = 108;
     const isApp = r => !r.folder && !r.child && !r.connect && !r.settings;
-    let cat = 0, catPos = 0;
+    let cat = 0, catPos = 0, back = null;
     const item = {}, itemPos = {};
 
     function wave(g) {
-      const grad = g.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, design.bg[0]);
-      grad.addColorStop(1, design.bg[1]);
-      g.fillStyle = grad;
-      g.fillRect(0, 0, W, H);
+      if (!back) {
+        back = makeCanvas(W, H, b => {
+          const grad = b.createLinearGradient(0, 0, 0, H);
+          grad.addColorStop(0, design.bg[0]);
+          grad.addColorStop(1, design.bg[1]);
+          b.fillStyle = grad;
+          b.fillRect(0, 0, W, H);
+        });
+      }
+      g.drawImage(back, 0, 0);
       g.lineWidth = 1.5;
       for (let r = 0; r < 2; r++) {
         for (let l = 0; l < 14; l++) {
@@ -950,11 +1005,20 @@ App.screens.home = (() => {
     refreshWeather();
   }
 
+  let shown = null;
   function draw(g) {
-    layout().draw(g);
+    // A design switched from the website lands on the main row, not a row it lacks.
+    if (layout() !== shown) {
+      shown = layout();
+      if (focus !== 'music') focus = 'list';
+    }
+    shown.draw(g);
   }
 
   function key(k, repeat, fromPhone) {
+    // A held OK or Back repeats after the press that brought us here, which would flick
+    // the GAMES folder or, for Back, close the launcher.
+    if (repeat && (k === 'ok' || k === 'back')) return;
     const L = layout(), list = rows(), row = list[sel], before = sel;
     if (k === 'back') {
       if (focus !== 'list') focus = 'list';

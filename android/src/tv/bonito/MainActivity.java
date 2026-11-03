@@ -1,10 +1,12 @@
 package tv.bonito;
 
 import android.app.Activity;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.View;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -26,14 +28,17 @@ public class MainActivity extends Activity {
         // Honour the page's width=1920 viewport and zoom out to fit, as the TV's browser does.
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
-        web.setWebViewClient(new WebViewClient());
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        String url = getIntent().getStringExtra("url");
+        if (url == null) url = URL;
+        web.setWebViewClient(new Pages(url));
         web.setWebChromeClient(new Chrome());
         web.addJavascriptInterface(new Bridge(this), "AndroidTV");
         setContentView(web);
         // Without focus the first D-pad press goes nowhere.
         web.requestFocus();
-        String url = getIntent().getStringExtra("url");
-        web.loadUrl(url != null ? url : URL);
+        web.loadUrl(url);
     }
 
     @Override
@@ -45,7 +50,7 @@ public class MainActivity extends Activity {
     }
 
     // Back and the media keys go to the page, which decides what they do (Back on its
-    // home screen calls AndroidTV.exit()).
+    // home screen calls AndroidTV.exit()). If the launcher isn't loaded, Back leaves.
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         String k = null;
@@ -56,8 +61,43 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_PREVIOUS: k = "prev"; break;
         }
         if (k == null) return super.dispatchKeyEvent(e);
+        boolean back = k.equals("back");
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0)
-            web.evaluateJavascript("window.tvKey && tvKey('" + k + "')", null);
+            web.evaluateJavascript("window.tvKey ? (tvKey('" + k + "'), 1) : 0", v -> {
+                if (back && "0".equals(v)) finish();
+            });
         return true;
+    }
+}
+
+// Top level, not nested: see Chrome.java.
+class Pages extends WebViewClient {
+    final String home;
+
+    Pages(String url) {
+        Uri u = Uri.parse(url);
+        home = u.getScheme() + "://" + u.getAuthority() + "/";
+    }
+
+    // Every page shown here gets window.AndroidTV, so a link off the launcher's own site
+    // goes nowhere rather than handing another site the TV's apps.
+    @Override
+    public boolean shouldOverrideUrlLoading(WebView view, String url) {
+        return !url.startsWith(home);
+    }
+
+    @Override
+    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
+        return r.isForMainFrame() && shouldOverrideUrlLoading(view, r.getUrl().toString());
+    }
+
+    // Main frame only. No network yet (say the TV has just woken up): wait, then retry,
+    // instead of leaving the WebView's error page up for good.
+    @Override
+    public void onReceivedError(WebView view, int code, String description, String url) {
+        view.loadDataWithBaseURL(null, "<body style=\"margin:0;height:100vh;display:grid;place-items:center;"
+            + "background:black;color:gray;font:32px sans-serif\">Waiting for the internet\u2026</body>",
+            "text/html", "utf-8", null);
+        view.postDelayed(() -> view.loadUrl(url), 5000);
     }
 }

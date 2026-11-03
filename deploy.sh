@@ -22,7 +22,8 @@ LAUNCHER_ID="SkrFlap001.SeekerFlap"
 cd "$(dirname "$0")"
 
 "$SDB" connect "$TV_IP"
-SERIAL=$("$SDB" devices | awk -v ip="$TV_IP" 'index($1, ip) == 1 { print $1 }')
+# Exact match, so 192.168.1.4 doesn't also pick up 192.168.1.40.
+SERIAL=$("$SDB" devices | awk -v ip="$TV_IP" '$1 == ip || index($1, ip ":") == 1 { print $1; exit }')
 if [ -z "$SERIAL" ]; then
   echo "TV not visible to sdb. Check Developer Mode is on and its Host PC IP is this computer." >&2
   exit 1
@@ -31,7 +32,8 @@ fi
 # Signing writes files into the folder it packages, so package a copy.
 rm -rf build dist
 mkdir -p build dist/launcher
-cp -R app build/launcher
+# -L: app/config.local.js may be a symlink (see tv-private).
+cp -RL app build/launcher
 # The picked look goes after anything in config.local.js, so it wins.
 if [ -n "$DESIGN" ]; then echo "CONFIG.design = '$DESIGN';" >> build/launcher/config.local.js; fi
 # -o is resolved against the tizen CLI's own folder unless absolute.

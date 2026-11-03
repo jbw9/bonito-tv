@@ -10,7 +10,14 @@ import android.webkit.WebChromeClient;
 class Chrome extends WebChromeClient {
     @Override
     public void onPermissionRequest(PermissionRequest request) {
-        request.grant(request.getResources());
+        // Only DRM: any frame can ask, and nothing here needs the camera or microphone.
+        for (String r : request.getResources()) {
+            if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(r)) {
+                request.grant(new String[] { r });
+                return;
+            }
+        }
+        request.deny();
     }
 
     @Override

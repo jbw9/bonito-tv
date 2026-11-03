@@ -11,7 +11,8 @@ const CATALOG = [
   { key: 'peacock', name: 'PEACOCK', short: 'PEACOCK', color: '#FFD60A', match: /peacock/, fallbackId: '3202006020991' },
   { key: 'appletv', name: 'APPLE TV', short: 'APPLE TV', color: '#B8BEC6', match: /^apple tv/, fallbackId: '3201807016597' },
   { key: 'paramount', name: 'PARAMOUNT+', short: 'PARAMOUNT+', color: '#0064FF', match: /paramount/, fallbackId: '3201710014981' },
-  { key: 'spotify', name: 'SPOTIFY', short: 'SPOTIFY', color: '#1DB954', match: /^spotify/, fallbackId: '3201606009684' },
+  // Plays inside the launcher (js/spotify.js) once Spotify is logged in, the TV's app until then.
+  { key: 'spotify', name: 'SPOTIFY', short: 'SPOTIFY', color: '#1DB954', match: /^spotify/, fallbackId: '3201606009684', inside: true },
   // Not apps: plain screens. `key` is the screen; `group: 'games'` puts it in the home screen's GAMES folder.
   { key: 'flappy', name: 'FLAPPY BIRD', short: 'FLAPPY', color: '#F4F6F8', game: true, group: 'games' },
   { key: 'dino', name: 'DINO RUN', short: 'DINO', color: '#F4F6F8', game: true, group: 'games' },
@@ -42,3 +43,8 @@ const DEFAULT_ON = ['youtube', 'netflix', 'hulu', 'disney', 'flappy', 'dino', 's
 // A logo at img/logos/<key>.png shows when one is selected.
 CATALOG.unshift(...(CONFIG.apps || []));
 (CONFIG.apps || []).forEach(a => DEFAULT_ON.push(a.key));
+
+// Drawn by the launcher itself rather than opened as another app.
+function isScreen(app) {
+  return !!app.game || (!!app.inside && Music.enabled());
+}

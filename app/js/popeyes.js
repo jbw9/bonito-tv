@@ -79,8 +79,20 @@ App.screens.popeyes = (() => {
   });
 
   const HOLD = 10, TURN = 1.2, S = W / 2;
-  const sheets = [makeCanvas(W, H, () => {}), makeCanvas(W, H, () => {})];
+  // One finished picture per page: the board stays up for hours as the screensaver,
+  // and redrawing its text every frame keeps a TV busy.
+  const sheets = PAGES.map(() => makeCanvas(W, H, () => {}));
+  const painted = PAGES.map(() => false);
   let page = 0, fade = 0, timer = 0, turn = null;
+
+  // Repainted until the photos have all loaded (or failed), then kept.
+  function sheet(i) {
+    if (!painted[i]) {
+      drawPage(sheets[i].getContext('2d'), i);
+      painted[i] = Object.keys(images).every(n => images[n].complete);
+    }
+    return sheets[i];
+  }
 
   function font(size, weight) {
     return (weight || 700) + ' ' + size + 'px ' + FONT;
@@ -229,9 +241,7 @@ App.screens.popeyes = (() => {
 
   // Page turn about the centre spine, like a book.
   function drawTurn(g) {
-    const from = sheets[0], to = sheets[1];
-    drawPage(from.getContext('2d'), page);
-    drawPage(to.getContext('2d'), turn.to);
+    const from = sheet(page), to = sheet(turn.to);
 
     const out = turn.dir > 0 ? 1 : 0;
     const e = turn.t * turn.t * (3 - 2 * turn.t);
@@ -254,7 +264,7 @@ App.screens.popeyes = (() => {
   function draw(g) {
     if (turn) return drawTurn(g);
     g.globalAlpha = fade;
-    drawPage(g, page);
+    g.drawImage(sheet(page), 0, 0);
     g.globalAlpha = 1;
   }
 
