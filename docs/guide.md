@@ -262,9 +262,9 @@ TVs never see each other's phones or songs. To use your own project instead:
 
 ## Spotify in the background (optional)
 
-Needs Spotify Premium. Music plays inside the launcher itself, from the TV's speakers, and
-starts on its own when the launcher opens. It pauses while you're in Netflix etc. and picks up
-again when you come back.
+Needs Spotify Premium. Music plays inside the launcher itself, from the TV's speakers. When the
+launcher opens it's ready with your last song, paused, until you press Play. It pauses while
+you're in Netflix etc. and picks up again when you come back.
 
 The easy way is **Settings › Phone setup** on the TV: the phone page walks you through
 creating the Spotify app and logging in, and sends the login to the TV. By file instead:

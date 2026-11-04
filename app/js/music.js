@@ -110,6 +110,15 @@ const Music = (() => {
     return go.then(() => setTimeout(poll, 600));
   }
 
+  // Gets a speaker ready without playing: it takes over the account's paused session, so the
+  // last song shows and Play starts it there. Music already playing elsewhere is left alone.
+  function ready(id) {
+    return api('GET', '/me/player').then(p => {
+      if (p && p.is_playing) return;
+      return api('PUT', '/me/player', { device_ids: [id], play: false });
+    }).then(() => setTimeout(poll, 600));
+  }
+
   function poll() {
     if (document.hidden) return;
     api('GET', '/me/player').then(p => {
@@ -161,7 +170,7 @@ const Music = (() => {
       });
       player.addListener('ready', e => {
         tvId = e.device_id;
-        if (speaker() === 'tv') play(tvId).then(() => fadeIn(player)).catch(fail);
+        if (speaker() === 'tv') ready(tvId).then(() => fadeIn(player)).catch(fail);
       });
       player.addListener('player_state_changed', poll);
       ['initialization_error', 'authentication_error', 'account_error'].forEach(name => {
@@ -175,8 +184,8 @@ const Music = (() => {
     document.head.appendChild(s);
   }
 
-  // Music starts by itself at boot, so it comes in quietly rather than filling the room: from
-  // silent up to 20%, which the phone's Spotify turns up from there.
+  // The TV's player starts silent and comes up to 20%, so the first Play doesn't fill the room;
+  // the phone's Spotify turns it up from there.
   function fadeIn(player) {
     let v = 0;
     const timer = setInterval(() => {
@@ -214,7 +223,12 @@ const Music = (() => {
   }
   const actions = {
     prev: () => control('POST', '/me/player/previous'),
-    toggle: () => control('PUT', playing ? '/me/player/pause' : '/me/player/play', () => { playing = !playing; }),
+    toggle: () => {
+      // Nothing to resume yet (the session went cold, or the Echo is picked): start it the
+      // way the launcher used to on its own.
+      if (!track) return speaker() === 'echo' ? playOnEcho().catch(fail) : tvId ? play(tvId).catch(fail) : fail(new Error('TV PLAYER NOT READY'));
+      control('PUT', playing ? '/me/player/pause' : '/me/player/play', () => { playing = !playing; });
+    },
     next: () => control('POST', '/me/player/next'),
     speaker: switchSpeaker,
     shuffle: () => control('PUT', '/me/player/shuffle?state=' + !shuffle, () => { shuffle = !shuffle; }),
@@ -265,9 +279,8 @@ const Music = (() => {
 
   function start() {
     if (!enabled()) return;
-    // Music starts on the last-picked speaker; the TV waits for its player to be ready.
+    // The TV's player connects and waits, paused, for Play.
     startPlayer();
-    if (speaker() === 'echo') playOnEcho().catch(fail);
     if (Platform.isTV) {
       try {
         tizen.tvinputdevice.registerKeyBatch(['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaTrackNext', 'MediaTrackPrevious']);
