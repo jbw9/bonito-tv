@@ -18,16 +18,6 @@ App.screens.settings = (() => {
       },
     },
     {
-      label: 'DESIGN',
-      show: () => !lakesideStyle(),
-      value: () => design.name,
-      change: d => {
-        const looks = DESIGNS.filter(x => x.key !== 'lakeside');
-        setDesign(looks[(looks.indexOf(design) + d + looks.length) % looks.length].key);
-        settings.design = design.key;
-      },
-    },
-    {
       label: 'GAME SPEED',
       value: () => settings.speed,
       change: d => { settings.speed = SPEEDS[(SPEEDS.indexOf(settings.speed) + d + SPEEDS.length) % SPEEDS.length]; },
