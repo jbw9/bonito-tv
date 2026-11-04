@@ -6,7 +6,7 @@ window.CONFIG = {
   title: 'BONITO',
   name: 'THERE',         // shown as "HELLO <NAME>" on the home screen
   city: '',              // e.g. 'Brooklyn'. Blank = detect from the TV's IP address
-  units: 'fahrenheit',   // or 'celsius'
+  units: 'celsius',      // or 'fahrenheit'; also in Settings on the TV
   design: 'bonito',      // or 'horizon', 'dial', 'panorama', 'mediabar' (js/designs.js)
   // Shared leaderboards and the phone link (remote, games, jam) go through this Supabase
   // project, set up with supabase.sql and free for anyone to use; each TV gets its own

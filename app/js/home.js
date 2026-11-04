@@ -97,11 +97,14 @@ App.screens.home = (() => {
     return c === 1 ? 'Mostly clear' : 'Clear';
   }
 
+  let askedUnit = null;
   function refreshWeather() {
     const now = Date.now();
-    if (now < nextFetch) return;
+    // Switching °C/°F in Settings fetches again straight away.
+    if (now < nextFetch && askedUnit === settings.units) return;
+    askedUnit = settings.units;
     nextFetch = now + 15 * 60e3;
-    Platform.weather().then(w => { weather = w; }).catch(() => { nextFetch = Date.now() + 2 * 60e3; });
+    Platform.weather(settings.units).then(w => { weather = w; }).catch(() => { nextFetch = Date.now() + 2 * 60e3; });
   }
 
   function two(n) {

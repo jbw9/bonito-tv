@@ -1,6 +1,6 @@
 App.screens.settings = (() => {
   const SPEEDS = ['slow', 'normal', 'fast'];
-  const ROW_Y = 290, ROW_H = 84, LEFT = 200, RIGHT = W - 200, VISIBLE = 7;
+  const ROW_Y = 280, ROW_H = 76, LEFT = 200, RIGHT = W - 200, VISIBLE = 7;
 
   const ROWS = [
     { label: 'APPS', value: () => playableApps().length + ' ON', open: true },
@@ -26,6 +26,11 @@ App.screens.settings = (() => {
       label: 'CLOCK',
       value: () => settings.clock,
       change: () => { settings.clock = settings.clock === '12h' ? '24h' : '12h'; },
+    },
+    {
+      label: 'TEMPERATURE',
+      value: () => (settings.units === 'fahrenheit' ? '°F' : '°C'),
+      change: () => { settings.units = settings.units === 'fahrenheit' ? 'celsius' : 'fahrenheit'; },
     },
     { label: 'RESET BEST', value: () => 'ALL GAMES', action: () => Scores.resetLocal() },
     ...(Phones.enabled() ? [{ label: 'PHONE SETUP', value: () => 'NAME, CITY, SPOTIFY', action: () => App.go('setup') }] : []),
@@ -144,10 +149,9 @@ App.screens.setup = (() => {
     const profile = Platform.load('profile', {});
     FIELDS.forEach(k => { if (typeof p[k] === 'string') profile[k] = p[k].slice(0, 400); });
     Platform.save('profile', profile);
-    if (DESIGNS.some(d => d.key === p.design)) {
-      settings.design = p.design;
-      saveSettings();
-    }
+    if (DESIGNS.some(d => d.key === p.design)) settings.design = p.design;
+    if (p.units === 'celsius' || p.units === 'fahrenheit') settings.units = p.units;
+    saveSettings();
     saved = true;
     Phones.send('setup-saved', {});
     // A fresh start picks up the new Spotify login and city everywhere.

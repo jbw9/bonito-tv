@@ -6,7 +6,7 @@ let clock = 0; // seconds since boot, drives idle animations
 // ?design= is the look picked on the website before installing (the per-design APKs, the
 // browser link): where the TV starts until a design is picked on it.
 const settings = Object.assign(
-  { speed: 'normal', lightbar: true, clock: '12h', design: Platform.param('design') || CONFIG.design || 'bonito', apps: {} },
+  { speed: 'normal', lightbar: true, clock: '12h', units: CONFIG.units || 'celsius', design: Platform.param('design') || CONFIG.design || 'bonito', apps: {} },
   // New key so TVs that saved the old app list pick up the new defaults.
   Platform.load('launcher', {})
 );

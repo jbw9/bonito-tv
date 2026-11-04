@@ -152,7 +152,7 @@
       } catch (e) { return asked; }
     })();
 
-    let units = store.get('units', 'fahrenheit'), designKey = store.get('design', 'bonito');
+    let units = store.get('units', 'celsius'), designKey = store.get('design', 'bonito');
     let spotify = store.get('spotify', null); // { clientId, refreshToken, who }
 
     function msg(text, kind) {
