@@ -13,6 +13,12 @@ const Platform = (() => {
     return new URLSearchParams(location.search).get(name);
   }
 
+  // ?timelapse=30: the clock and the Lakeside sky go through a whole day every 30 seconds.
+  const lapse = Number(param('timelapse')) || 0, born = Date.now();
+  function now() {
+    return lapse ? born + ((Date.now() - born) * 86400 / lapse) % 864e5 : Date.now();
+  }
+
   function scanApps() {
     return new Promise(resolve => {
       const found = list => {
@@ -56,10 +62,10 @@ const Platform = (() => {
   }
 
   // In a TV's browser only the games and screens drawn here work; the preview shows
-  // everything, with two HDMI inputs.
+  // everything, with one HDMI input.
   function isAvailable(app) {
     if (app.game) return true;
-    if (app.hdmi) return isTV ? !!hdmiSources[app.hdmi] : !android && !web && app.hdmi <= 2;
+    if (app.hdmi) return isTV ? !!hdmiSources[app.hdmi] : !android && !web && app.hdmi === 1;
     if (web) return false;
     return !(isTV || android) || !scanned || !!installed[app.key];
   }
@@ -182,5 +188,5 @@ const Platform = (() => {
     return { temp: Math.round(w.current.temperature_2m), code: w.current.weather_code, day: !!w.current.is_day, lat: place.lat, lon: place.lon };
   }
 
-  return { isTV, android: !!android, web, param, scanApps, scanInputs, isAvailable, launch, hideInput, volume, exit, keyName, load, save, weather };
+  return { isTV, android: !!android, web, param, now, scanApps, scanInputs, isAvailable, launch, hideInput, volume, exit, keyName, load, save, weather };
 })();

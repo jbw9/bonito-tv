@@ -526,7 +526,7 @@ const Landscape = (() => {
   let seen = null; // the last weather home passed in, for still()
   function draw(g, w, behind) {
     seen = w;
-    const ms = Date.now(), at = w && w.lat != null ? w : GUESS, code = w ? w.code : null;
+    const ms = Platform.now(), at = w && w.lat != null ? w : GUESS, code = w ? w.code : null;
     const k = Math.floor(ms / 60e3) + '|' + code + '|' + at.lat + ',' + at.lon;
     if (k !== key) {
       key = k;

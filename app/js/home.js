@@ -1193,7 +1193,7 @@ App.screens.home = (() => {
     }
 
     function draw(g) {
-      const now = new Date();
+      const now = new Date(Platform.now());
       Landscape.draw(g, weather, (b, tint) => {
         const t = timeText(now, true);
         if (t + tint !== faceKey) {
