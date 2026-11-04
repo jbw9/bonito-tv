@@ -1,14 +1,29 @@
 App.screens.settings = (() => {
   const SPEEDS = ['slow', 'normal', 'fast'];
-  const ROW_Y = 280, ROW_H = 76, LEFT = 200, RIGHT = W - 200, VISIBLE = 7;
+  const ROW_Y = 270, ROW_H = 68, LEFT = 200, RIGHT = W - 200, VISIBLE = 7;
 
   const ROWS = [
     { label: 'APPS', value: () => playableApps().length + ' ON', open: true },
     {
+      // Classic keeps the home design it was on, to come back to.
+      label: 'STYLE',
+      value: () => (lakesideStyle() ? 'LAKESIDE' : 'CLASSIC'),
+      change: () => {
+        if (lakesideStyle()) setDesign(settings.classic || 'bonito');
+        else {
+          settings.classic = design.key;
+          setDesign('lakeside');
+        }
+        settings.design = design.key;
+      },
+    },
+    {
       label: 'DESIGN',
+      show: () => !lakesideStyle(),
       value: () => design.name,
       change: d => {
-        setDesign(DESIGNS[(DESIGNS.indexOf(design) + d + DESIGNS.length) % DESIGNS.length].key);
+        const looks = DESIGNS.filter(x => x.key !== 'lakeside');
+        setDesign(looks[(looks.indexOf(design) + d + looks.length) % looks.length].key);
         settings.design = design.key;
       },
     },
@@ -19,6 +34,7 @@ App.screens.settings = (() => {
     },
     {
       label: 'LIGHT BAR',
+      show: () => !lakesideStyle(),
       value: () => (settings.lightbar ? 'ON' : 'OFF'),
       change: () => { settings.lightbar = !settings.lightbar; },
     },
@@ -32,10 +48,12 @@ App.screens.settings = (() => {
       value: () => (settings.units === 'fahrenheit' ? '°F' : '°C'),
       change: () => { settings.units = settings.units === 'fahrenheit' ? 'celsius' : 'fahrenheit'; },
     },
-    { label: 'RESET BEST', value: () => 'ALL GAMES', action: () => Scores.resetLocal() },
-    ...(Phones.enabled() ? [{ label: 'PHONE SETUP', value: () => 'NAME, CITY, SPOTIFY', action: () => App.go('setup') }] : []),
+    { label: 'RESET BEST', title: 'Reset best scores', value: () => 'ALL GAMES', action: () => Scores.resetLocal() },
+    ...(Phones.enabled() ? [{ label: 'PHONE SETUP', value: () => 'NAME, CITY, SPOTIFY', nice: 'Name, city, Spotify', action: () => App.go('setup') }] : []),
     { label: 'DONE', action: () => leave() },
   ];
+
+  const shown = () => ROWS.filter(r => !r.show || r.show());
 
   let sel = 0, inApps = false, appSel = 0, from = null;
 
@@ -63,12 +81,95 @@ App.screens.settings = (() => {
     }
   }
 
+  // Lakeside: the words in sentence case, in a frosted panel over the lake, the selected
+  // row lit white. The apps list has a switch per app.
+  const PANEL_X = 460, PANEL_W = W - 920, LINE = 80, PANEL_Y = 220, APPS_SHOWN = 9;
+  const sans = (weight, px) => weight + ' ' + px + 'px ' + SANS_UI;
+  // Short values (12h, °C) are kept as they are.
+  const nice = t => (t.length <= 3 ? t : t.charAt(0).toUpperCase() + t.slice(1).toLowerCase());
+
+  function drawSwitch(g, x, cy, on, lit) {
+    ICONS.rounded(g, x, cy - 18, 64, 36, 18);
+    g.fillStyle = on ? '#34c759' : lit ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.22)';
+    g.fill();
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.arc(on ? x + 46 : x + 18, cy, 14, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  function drawLakeside(g) {
+    drawBackground(g, design.bg[0], design.bg[1]);
+    g.textBaseline = 'middle';
+    g.textAlign = 'left';
+    g.fillStyle = '#ffffff';
+    g.font = sans(300, 64);
+    g.fillText(inApps ? 'Apps' : 'Settings', PANEL_X, 140);
+
+    const top = inApps ? Math.max(0, Math.min(appSel - 4, CATALOG.length - APPS_SHOWN)) : 0;
+    const items = inApps ? CATALOG.slice(top, top + APPS_SHOWN) : shown();
+    const at = inApps ? appSel - top : sel;
+    ICONS.rounded(g, PANEL_X - 12, PANEL_Y - 12, PANEL_W + 24, items.length * LINE + 24, 32);
+    g.fillStyle = 'rgba(10,14,26,0.5)';
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.1)';
+    g.lineWidth = 1.5;
+    g.stroke();
+
+    items.forEach((item, j) => {
+      const y = PANEL_Y + j * LINE, cy = y + LINE / 2, on = j === at, right = PANEL_X + PANEL_W - 28;
+      if (on) {
+        ICONS.rounded(g, PANEL_X, y + 2, PANEL_W, LINE - 4, 22);
+        g.fillStyle = 'rgba(255,255,255,0.94)';
+        g.fill();
+      }
+      const ink = on ? '#121725' : '#ffffff', soft = on ? 'rgba(18,23,37,0.6)' : 'rgba(255,255,255,0.6)';
+      g.textAlign = 'left';
+      g.fillStyle = ink;
+      g.font = sans(500, 30);
+      if (inApps) {
+        const enabled = settings.apps[item.key], available = Platform.isAvailable(item);
+        g.globalAlpha = enabled ? 1 : 0.5;
+        g.drawImage(ICONS.tile(item, 52), PANEL_X + 22, cy - 26);
+        g.globalAlpha = 1;
+        g.fillText(title(item.name), PANEL_X + 96, cy);
+        if (available) drawSwitch(g, right - 64, cy, enabled, on);
+        else {
+          g.textAlign = 'right';
+          g.fillStyle = soft;
+          g.font = sans(400, 26);
+          g.fillText(item.hdmi ? 'Nothing plugged in' : 'Not installed', right, cy);
+        }
+        return;
+      }
+      g.fillText(item.title || nice(item.label), PANEL_X + 28, cy);
+      if (!item.value) return;
+      g.textAlign = 'right';
+      g.fillStyle = soft;
+      g.font = sans(400, 28);
+      const value = item.nice || nice(String(item.value()));
+      if (item.change && on) g.fillText('‹   ' + value + '   ›', right, cy);
+      else if (item.change) g.fillText(value, right, cy);
+      else g.fillText(value + '   ›', right, cy);
+    });
+
+    g.textAlign = 'center';
+    g.fillStyle = '#ffffff';
+    g.globalAlpha = 0.55;
+    g.font = sans(400, 24);
+    g.fillText(inApps ? 'OK turns an app on or off   ·   Back returns to settings' : 'Left and right change   ·   OK selects   ·   Back closes', W / 2, H - 56);
+    g.globalAlpha = 1;
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+  }
+
   function draw(g) {
+    if (lakesideStyle()) return drawLakeside(g);
     drawBackground(g, design.bg[0], design.bg[1]);
     drawText(g, inApps ? 'APPS' : 'SETTINGS', LEFT - 40, 110, 10, design.ink);
 
     if (!inApps) {
-      ROWS.forEach((row, i) => {
+      shown().forEach((row, i) => {
         drawRow(g, ROW_Y + i * ROW_H, i === sel, row.label, row.value ? row.value() : null, null, !!row.change);
       });
     } else {
@@ -100,9 +201,9 @@ App.screens.settings = (() => {
       } else if (k === 'back') inApps = false;
       return;
     }
-    const row = ROWS[sel];
-    if (k === 'up') sel = (sel + ROWS.length - 1) % ROWS.length;
-    else if (k === 'down') sel = (sel + 1) % ROWS.length;
+    const rows = shown(), row = rows[sel];
+    if (k === 'up') sel = (sel + rows.length - 1) % rows.length;
+    else if (k === 'down') sel = (sel + 1) % rows.length;
     else if ((k === 'left' || k === 'right') && row.change) {
       row.change(k === 'left' ? -1 : 1);
       saveSettings();

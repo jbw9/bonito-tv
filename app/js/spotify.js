@@ -80,7 +80,9 @@ App.screens.spotify = (() => {
   // The dot font is capitals, digits and some punctuation, with no accents. Accented letters
   // lose their accents; other scripts are kept whole for the system font (js/font.js), since
   // stripping marks from them would break Korean syllables apart.
+  // In Lakeside style the text is set in a full font, so it's kept as written.
   function clean(s) {
+    if (lakesideStyle()) return s.replace(/\s+/g, ' ').trim();
     s = s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').toUpperCase();
     return Array.from(s, ch => {
       const plain = ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -89,17 +91,19 @@ App.screens.spotify = (() => {
   }
 
   // Shrinks text to fit `width` down to `min`, then cuts it short.
-  function fit(text, max, min, width) {
+  // `style` is the drawText style it'll be drawn in, for its width.
+  function fit(text, max, min, width, style) {
     text = clean(text);
-    const cell = Math.max(min, Math.min(max, width / (textWidth(text, 1) + 1)));
-    if (textWidth(text, cell) <= width) return { cell, text };
+    const o = { raw: true, style };
+    const cell = Math.max(min, Math.min(max, width / (textWidth(text, 1, o) + 1)));
+    if (textWidth(text, cell, o) <= width) return { cell, text };
     const chars = Array.from(text);
-    while (chars.length && textWidth(chars.join('').trim() + '..', cell) > width) chars.pop();
+    while (chars.length && textWidth(chars.join('').trim() + '..', cell, o) > width) chars.pop();
     return { cell, text: chars.join('').trim() + '..' };
   }
 
   function wrap(text, width) {
-    const fits = s => textWidth(s, CELL) <= width;
+    const fits = s => textWidth(s, CELL, { raw: true }) <= width;
     const rows = [];
     let row = '';
     text.split(' ').forEach(word => {
@@ -365,21 +369,21 @@ App.screens.spotify = (() => {
     const x = 870, w = W - x - 140;
     drawText(g, now.speaker === 'echo' ? 'PLAYING ON ECHO DOT' : 'NOW PLAYING', x, top + 30, 3.5, GREEN, { style: 'thin' });
     const title = fit(t.name, 11, 6, w);
-    drawText(g, title.text, x, top + 80, title.cell, '#ffffff');
+    drawText(g, title.text, x, top + 80, title.cell, '#ffffff', { raw: true });
     let y = top + 80 + 7 * title.cell + 34;
-    const artist = fit(t.artists, 5.5, 4, w);
-    drawText(g, artist.text, x, y, artist.cell, '#e6e8eb', { style: 'thin' });
+    const artist = fit(t.artists, 5.5, 4, w, 'thin');
+    drawText(g, artist.text, x, y, artist.cell, '#e6e8eb', { style: 'thin', raw: true });
     y += 7 * artist.cell + 22;
-    const album = fit(t.album, 4, 3.5, w);
-    drawText(g, album.text, x, y, album.cell, DIM, { style: 'thin' });
+    const album = fit(t.album, 4, 3.5, w, 'thin');
+    drawText(g, album.text, x, y, album.cell, DIM, { style: 'thin', raw: true });
     drawProgress(g, x, top + 360, w);
     drawControls(g, x, top + 470);
     const next = Jam.upNext().slice(0, 2);
     if (!next.length) return;
     drawText(g, 'UP NEXT', x, top + 556, 3.5, GREEN, { style: 'thin' });
     next.forEach((n, i) => {
-      const line = fit(n.name + ' - ' + n.artist, 4, 4, w);
-      drawText(g, line.text, x, top + 594 + i * 40, line.cell, SOFT, { style: 'thin' });
+      const line = fit(n.name + ' - ' + n.artist, 4, 4, w, 'thin');
+      drawText(g, line.text, x, top + 594 + i * 40, line.cell, SOFT, { style: 'thin', raw: true });
     });
   }
 
@@ -388,9 +392,9 @@ App.screens.spotify = (() => {
     const t = now.track;
     if (thumb) g.drawImage(thumb, 80, 70);
     const title = fit(t.name, 6, 4, W - 600);
-    drawText(g, title.text, 80 + THUMB + 30, 88, title.cell, '#ffffff');
-    const artist = fit(t.artists, 4, 3.5, W - 600);
-    drawText(g, artist.text, 80 + THUMB + 30, 88 + 7 * title.cell + 20, artist.cell, SOFT, { style: 'thin' });
+    drawText(g, title.text, 80 + THUMB + 30, 88, title.cell, '#ffffff', { raw: true });
+    const artist = fit(t.artists, 4, 3.5, W - 600, 'thin');
+    drawText(g, artist.text, 80 + THUMB + 30, 88 + 7 * title.cell + 20, artist.cell, SOFT, { style: 'thin', raw: true });
     drawProgress(g, 160, 900, W - 320);
     drawControls(g, (W - controlsWidth()) / 2, 1000);
   }
@@ -427,11 +431,11 @@ App.screens.spotify = (() => {
       }
       g.restore();
       const by = n.by ? 'ADDED BY ' + clean(n.by) : '';
-      const room = w - 100 - (by ? textWidth(by, 3.5) + 40 : 0);
+      const room = w - 100 - (by ? textWidth(by, 3.5, { style: 'thin' }) + 40 : 0);
       const name = fit(n.name, 5, 4, room);
-      drawText(g, name.text, x + 96, y + 4, name.cell, '#ffffff');
-      const artist = fit(n.artist, 3.5, 3.5, room);
-      drawText(g, artist.text, x + 96, y + 46, artist.cell, SOFT, { style: 'thin' });
+      drawText(g, name.text, x + 96, y + 4, name.cell, '#ffffff', { raw: true });
+      const artist = fit(n.artist, 3.5, 3.5, room, 'thin');
+      drawText(g, artist.text, x + 96, y + 46, artist.cell, SOFT, { style: 'thin', raw: true });
       if (by) drawText(g, by, x + w, y + 22, 3.5, GREEN, { style: 'thin', align: 'right' });
     });
   }
@@ -456,7 +460,7 @@ App.screens.spotify = (() => {
         // Lines fade the further they are from the middle of the screen.
         const fade = Math.max(0, 1 - Math.abs(y + l.h / 2 - mid) / 380);
         l.rows.forEach((row, r) => {
-          drawText(g, row, W / 2, y + r * ROW, CELL, k === i ? '#ffffff' : SOFT, { align: 'center', alpha: k === i ? 1 : 0.12 + 0.5 * fade });
+          drawText(g, row, W / 2, y + r * ROW, CELL, k === i ? '#ffffff' : SOFT, { align: 'center', raw: true, alpha: k === i ? 1 : 0.12 + 0.5 * fade });
         });
       });
       g.restore();

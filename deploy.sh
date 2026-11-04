@@ -2,7 +2,8 @@
 # Package the launcher (app/) as a signed .wgt, install it on a Samsung TV in Developer
 # Mode, then open it. See docs/guide.md for the one-time setup.
 # Usage: ./deploy.sh <tv-ip> [design]
-#        design: the look it starts on: bonito (default), horizon, dial, panorama or mediabar
+#        design: the look it starts on: bonito (default), horizon, dial, panorama, mediabar
+#                or lakeside
 # Env:   CERT_PROFILE  certificate profile name from Tizen Certificate Manager (default: tv)
 #        ROOM          pin this TV's phone room (4-8 letters) instead of a random one
 #        TIZEN_HOME    Tizen Studio install dir (default: ~/tizen-studio)
@@ -11,8 +12,8 @@ set -euo pipefail
 TV_IP="${1:?usage: ./deploy.sh <tv-ip> [design]}"
 DESIGN="${2:-}"
 case "$DESIGN" in
-  ''|bonito|horizon|dial|panorama|mediabar) ;;
-  *) echo "Unknown design '$DESIGN': use bonito, horizon, dial, panorama or mediabar." >&2; exit 1 ;;
+  ''|bonito|horizon|dial|panorama|mediabar|lakeside) ;;
+  *) echo "Unknown design '$DESIGN': use bonito, horizon, dial, panorama, mediabar or lakeside." >&2; exit 1 ;;
 esac
 TIZEN_HOME="${TIZEN_HOME:-$HOME/tizen-studio}"
 TIZEN="$TIZEN_HOME/tools/ide/bin/tizen"

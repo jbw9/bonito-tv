@@ -82,8 +82,31 @@ function makeCanvas(w, h, paint) {
 }
 
 const backdrops = {};
+// Lakeside: the lake scene blurred, under the screen's own colours. One at a time, made
+// again when the screen changes or every 10 minutes, so the sky keeps up without a
+// rebuild in the middle of a game every minute.
+let scene = null;
 function drawBackground(g, top, edge) {
   const key = top + edge;
+  if (lakesideLook()) {
+    if (!scene || scene.key !== key || clock - scene.at > 600) {
+      const still = Landscape.still();
+      scene = makeCanvas(W, H, b => {
+        b.imageSmoothingQuality = 'high';
+        b.drawImage(still, 0, 0, W, H);
+        const grad = b.createRadialGradient(W / 2, H * 0.45, 100, W / 2, H / 2, W * 0.7);
+        grad.addColorStop(0, top);
+        grad.addColorStop(1, edge);
+        b.globalAlpha = 0.72;
+        b.fillStyle = grad;
+        b.fillRect(0, 0, W, H);
+      });
+      scene.key = key;
+      scene.at = clock;
+    }
+    g.drawImage(scene, 0, 0);
+    return;
+  }
   if (!backdrops[key]) {
     backdrops[key] = makeCanvas(W, H, b => {
       const grad = b.createRadialGradient(W / 2, H * 0.45, 100, W / 2, H / 2, W * 0.7);

@@ -178,7 +178,8 @@ const Platform = (() => {
     if (!place) place = await locate();
     const w = await getJSON('https://api.open-meteo.com/v1/forecast?latitude=' + place.lat + '&longitude=' + place.lon +
       '&current=temperature_2m,weather_code,is_day&temperature_unit=' + unit);
-    return { temp: Math.round(w.current.temperature_2m), code: w.current.weather_code, day: !!w.current.is_day };
+    // lat and lon place the Lakeside design's sun and moon.
+    return { temp: Math.round(w.current.temperature_2m), code: w.current.weather_code, day: !!w.current.is_day, lat: place.lat, lon: place.lon };
   }
 
   return { isTV, android: !!android, web, param, scanApps, scanInputs, isAvailable, launch, hideInput, volume, exit, keyName, load, save, weather };

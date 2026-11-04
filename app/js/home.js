@@ -119,13 +119,6 @@ App.screens.home = (() => {
     return h + ':' + two(d.getMinutes()) + (bare ? '' : ' ' + ampm);
   }
 
-  // Catalog names are in capitals for the dot-matrix lettering; designs in a normal
-  // typeface want them as written.
-  const AS_IS = { TV: 'TV', HDMI: 'HDMI', YOUTUBE: 'YouTube' };
-  function title(name) {
-    return name.split(' ').map(w => AS_IS[w] || w.charAt(0) + w.slice(1).toLowerCase()).join(' ');
-  }
-
   function kind(app) {
     if (app.hdmi) return 'Input';
     if (app.multi) return 'Party game';
@@ -935,7 +928,465 @@ App.screens.home = (() => {
     return { draw, key };
   })();
 
-  const LAYOUTS = { bonito, horizon, dial, panorama, mediabar };
+  // ---- Lakeside: apps floating on a mountain lake under the real sky ----------
+  // The valley (js/landscape.js) is lit by the sun and moon where the TV is, and by its
+  // weather.
+
+  const lakeside = (() => {
+    const SMALL = 104, BIG = 128, GAP = 40, BASE = 900, HEAD_H = 200, CLOCK_Y = 440;
+    const mirrors = new WeakMap(), lift = {}, head = makeCanvas(W, HEAD_H, () => {}), face = makeCanvas(W, 330, () => {});
+    let headKey = '', faceKey = '', dockOff = null;
+    // The games folder opens as a panel over the dock rather than in the row.
+    let pop = false, pick = 0, popT = 0;
+    const games = () => playableApps().filter(a => a.group === 'games');
+
+    // A tile's reflection: its lower half upside down, fading out. Keyed by the tile
+    // canvas, which ICONS replaces once the app's logo has loaded.
+    function mirror(tile) {
+      let m = mirrors.get(tile);
+      if (!m) {
+        const s = tile.width, h = Math.round(s * 0.55);
+        m = makeCanvas(s, h, b => {
+          b.setTransform(1, 0, 0, -1, 0, s);
+          b.drawImage(tile, 0, 0);
+          b.setTransform(1, 0, 0, 1, 0, 0);
+          b.globalCompositeOperation = 'destination-in';
+          const fade = b.createLinearGradient(0, 0, 0, h);
+          fade.addColorStop(0, 'rgba(0,0,0,0.38)');
+          fade.addColorStop(1, 'rgba(0,0,0,0)');
+          b.fillStyle = fade;
+          b.fillRect(0, 0, s, h);
+        });
+        mirrors.set(tile, m);
+      }
+      return m;
+    }
+
+    // The launcher's own tiles (GAMES, HDMI, CONNECT PHONE, SETTINGS) as glass with white
+    // line icons, instead of the pixel pictures, so they sit in the scene with the lake
+    // showing through.
+    const glyphs = {};
+    function glyph(row, size) {
+      const kind = row.folder ? 'games' : row.connect ? 'connect' : row.settings ? 'settings' : row.app.hdmi ? 'hdmi' : null;
+      if (!kind) return null;
+      const k = kind + '|' + size;
+      if (!glyphs[k]) glyphs[k] = makeCanvas(size, size, b => {
+        const s = size, c = s / 2;
+        // Games and HDMI get colour from the scene (sunset, lake) so they sit with the app icons.
+        const tone = kind === 'games' ? ['#ff9a62', '#d9487a'] : kind === 'hdmi' ? ['#26282e', '#08090b'] : null;
+        ICONS.rounded(b, 0.75, 0.75, s - 1.5, s - 1.5, Math.round(s * 0.22));
+        if (tone) {
+          const bg = b.createLinearGradient(0, 0, s, s);
+          bg.addColorStop(0, tone[0]);
+          bg.addColorStop(1, tone[1]);
+          b.fillStyle = bg;
+          b.fill();
+          const sheen = b.createLinearGradient(0, 0, 0, s * 0.6);
+          sheen.addColorStop(0, 'rgba(255,255,255,0.22)');
+          sheen.addColorStop(1, 'rgba(255,255,255,0)');
+          b.fillStyle = sheen;
+          b.fill();
+          b.fillStyle = bg;
+        } else {
+          b.fillStyle = 'rgba(255,255,255,0.16)';
+          b.fill();
+          b.strokeStyle = 'rgba(255,255,255,0.45)';
+          b.lineWidth = 1.5;
+          b.stroke();
+        }
+        const cut = b.fillStyle;
+        b.fillStyle = b.strokeStyle = '#ffffff';
+        b.lineWidth = s * 0.038;
+        b.lineCap = b.lineJoin = 'round';
+        b.textAlign = 'center';
+        b.textBaseline = 'alphabetic';
+        b.beginPath();
+        if (kind === 'settings') {
+          // A gear: eight teeth round a ring, with a hole.
+          const out = s * 0.27, ring = s * 0.2, at = (a, r) => [c + Math.cos(a) * r, c + Math.sin(a) * r];
+          for (let i = 0; i < 8; i++) {
+            const a = i * Math.PI / 4;
+            if (i) b.lineTo(...at(a - 0.24, ring));
+            else b.moveTo(...at(a - 0.24, ring));
+            b.lineTo(...at(a - 0.14, out));
+            b.lineTo(...at(a + 0.14, out));
+            b.lineTo(...at(a + 0.24, ring));
+            b.arc(c, c, ring, a + 0.24, a + Math.PI / 4 - 0.24);
+          }
+          b.closePath();
+          b.moveTo(c + s * 0.085, c);
+          b.arc(c, c, s * 0.085, 0, Math.PI * 2, true);
+          b.fill('evenodd');
+        } else if (kind === 'hdmi') {
+          // A laptop: aluminium lid round a dark screen (its picture is drawn live, see
+          // laptopScreen), on a wider base with a thumb notch.
+          const [sx, sy, sw, sh] = screenRect(s), bez = s * 0.022;
+          ICONS.rounded(b, sx - bez, sy - bez, sw + bez * 2, sh + bez * 2, s * 0.035);
+          b.fillStyle = '#c9cdd3';
+          b.fill();
+          b.fillStyle = '#0d0f13';
+          b.fillRect(sx, sy, sw, sh);
+          const bw = s * 0.74, by = sy + sh + bez;
+          b.beginPath();
+          b.moveTo(c - bw / 2, by);
+          b.lineTo(c + bw / 2, by);
+          b.lineTo(c + bw / 2 - s * 0.02, by + s * 0.045);
+          b.lineTo(c - bw / 2 + s * 0.02, by + s * 0.045);
+          b.closePath();
+          b.fillStyle = '#e1e4e8';
+          b.fill();
+          b.fillStyle = '#8d929a';
+          ICONS.rounded(b, c - s * 0.08, by, s * 0.16, s * 0.014, s * 0.007);
+          b.fill();
+        } else if (kind === 'games') {
+          // A filled controller: body, two grips, then the d-pad and buttons cut back to the tile.
+          const w = s * 0.6, h = s * 0.3, x = c - w / 2, y = c - h / 2 - s * 0.02;
+          ICONS.rounded(b, x, y, w, h, h / 2);
+          b.fill();
+          b.beginPath();
+          b.arc(x + w * 0.2, y + h * 0.78, h * 0.4, 0, Math.PI * 2);
+          b.moveTo(x + w * 0.8 + h * 0.4, y + h * 0.78);
+          b.arc(x + w * 0.8, y + h * 0.78, h * 0.4, 0, Math.PI * 2);
+          b.fill();
+          b.fillStyle = cut;
+          const px = x + w * 0.26, py = y + h * 0.48, arm = s * 0.07, t = s * 0.028;
+          b.fillRect(px - arm, py - t, arm * 2, t * 2);
+          b.fillRect(px - t, py - arm, t * 2, arm * 2);
+          b.beginPath();
+          b.arc(x + w * 0.7, py + s * 0.035, s * 0.03, 0, Math.PI * 2);
+          b.moveTo(x + w * 0.8 + s * 0.03, py - s * 0.035);
+          b.arc(x + w * 0.8, py - s * 0.035, s * 0.03, 0, Math.PI * 2);
+          b.fill();
+        } else {
+          const w = s * 0.26, h = s * 0.44;
+          ICONS.rounded(b, c - w / 2, c - h / 2, w, h, s * 0.05);
+          b.moveTo(c - s * 0.04, c + h / 2 - s * 0.06);
+          b.lineTo(c + s * 0.04, c + h / 2 - s * 0.06);
+          b.stroke();
+        }
+      });
+      return glyphs[k];
+    }
+
+    // The laptop's screen within its tile, in tile pixels.
+    function screenRect(s) {
+      return [s * 0.23, s * 0.28, s * 0.54, s * 0.36];
+    }
+
+    // Its picture: soft colours drifting like a desktop wallpaper, drawn each frame over
+    // the tile at x, y and `size`.
+    function laptopScreen(g, x, y, size, alpha) {
+      const [sx, sy, sw, sh] = screenRect(size), t = clock * 0.5;
+      g.save();
+      g.globalAlpha = alpha;
+      g.beginPath();
+      g.rect(x + sx, y + sy, sw, sh);
+      g.clip();
+      const bg = g.createLinearGradient(x + sx, y + sy, x + sx + sw, y + sy + sh);
+      bg.addColorStop(0, '#1b2a6b');
+      bg.addColorStop(1, '#5a1f6e');
+      g.fillStyle = bg;
+      g.fillRect(x + sx, y + sy, sw, sh);
+      [['255,140,90', 0], ['90,170,255', 2.1], ['230,90,200', 4.2]].forEach(([rgb, phase]) => {
+        const bx = x + sx + sw * (0.5 + 0.4 * Math.cos(t + phase)), by = y + sy + sh * (0.5 + 0.4 * Math.sin(t * 1.3 + phase));
+        const blob = g.createRadialGradient(bx, by, 0, bx, by, sw * 0.6);
+        blob.addColorStop(0, 'rgba(' + rgb + ',0.85)');
+        blob.addColorStop(1, 'rgba(' + rgb + ',0)');
+        g.fillStyle = blob;
+        g.fillRect(x + sx, y + sy, sw, sh);
+      });
+      g.restore();
+    }
+
+    // A small white picture of the weather, about 30px, centred on (x, y).
+    function weatherIcon(b, w, x, y) {
+      const c = w.code, snowy = (c >= 71 && c <= 77) || c === 85 || c === 86;
+      b.lineWidth = 2.5;
+      b.lineCap = 'round';
+      b.beginPath();
+      if (c < 2 && w.day) {
+        b.arc(x, y, 6.5, 0, Math.PI * 2);
+        for (let i = 0; i < 8; i++) {
+          const a = i * Math.PI / 4;
+          b.moveTo(x + Math.cos(a) * 10.5, y + Math.sin(a) * 10.5);
+          b.lineTo(x + Math.cos(a) * 14, y + Math.sin(a) * 14);
+        }
+        return b.stroke();
+      }
+      if (c < 2) {
+        b.arc(x, y, 11, 0, Math.PI * 2);
+        b.fill();
+        // The crescent: a bite out of a full disc.
+        b.save();
+        b.globalCompositeOperation = 'destination-out';
+        b.shadowColor = 'rgba(0,0,0,0)';
+        b.beginPath();
+        b.arc(x + 6, y - 4, 9.5, 0, Math.PI * 2);
+        b.fill();
+        return b.restore();
+      }
+      if (c >= 45 && c < 51) {
+        [-7, 0, 7].forEach((d, i) => {
+          b.moveTo(x - 13 + i * 3, y + d);
+          b.lineTo(x + 13 - (2 - i) * 3, y + d);
+        });
+        return b.stroke();
+      }
+      const up = c >= 51 ? 5 : 0;
+      [[-6, 2, 6.5], [2, -3, 8.5], [9, 3, 5.5]].forEach(([dx, dy, r]) => {
+        b.moveTo(x + dx + r, y + dy - up);
+        b.arc(x + dx, y + dy - up, r, 0, Math.PI * 2);
+      });
+      b.rect(x - 6, y + 2 - up, 15, 6.5);
+      b.fill();
+      if (c < 51) return;
+      b.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const px = x - 6 + i * 7;
+        if (snowy) {
+          b.moveTo(px + 1.8, y + 12);
+          b.arc(px, y + 12, 1.8, 0, Math.PI * 2);
+        } else {
+          b.moveTo(px, y + 9);
+          b.lineTo(px - 2.5, y + 15);
+        }
+      }
+      if (snowy) b.fill();
+      else b.stroke();
+    }
+
+    // The date and the weather, centred along the top. Drawn once a minute with their
+    // soft shadows rather than every frame.
+    function paintHead(now) {
+      const b = head.getContext('2d'), y = 150;
+      const date = DAY_NAMES[now.getDay()] + ', ' + MONTH_NAMES[now.getMonth()] + ' ' + now.getDate();
+      b.clearRect(0, 0, W, HEAD_H);
+      b.fillStyle = b.strokeStyle = '#ffffff';
+      b.shadowColor = 'rgba(0,0,0,0.3)';
+      b.shadowBlur = 16;
+      b.textAlign = 'left';
+      b.textBaseline = 'middle';
+      b.font = font(500, 30);
+      const sky = weather ? weather.temp + '°  ' + skyWords(weather) : '', dw = b.measureText(date).width;
+      const x = (W - dw - (weather ? 74 + b.measureText(sky).width : 0)) / 2;
+      b.fillText(date, x, y);
+      if (!weather) return;
+      weatherIcon(b, weather, x + dw + 55, y);
+      b.fillText(sky, x + dw + 74, y);
+    }
+
+    // The clock, standing behind the mountains: white at the top, taking on the light of
+    // the horizon toward its foot. Redrawn when the minute or the light changes.
+    function paintFace(text, tint) {
+      const b = face.getContext('2d');
+      b.clearRect(0, 0, W, 330);
+      b.font = font(200, 310);
+      b.textAlign = 'center';
+      b.textBaseline = 'alphabetic';
+      const ink = b.createLinearGradient(0, 80, 0, 310);
+      ink.addColorStop(0, 'rgba(255,255,255,0.95)');
+      ink.addColorStop(1, tint);
+      b.fillStyle = ink;
+      b.shadowColor = 'rgba(0,0,0,0.12)';
+      b.shadowBlur = 30;
+      b.fillText(text, W / 2, 310);
+    }
+
+    function draw(g) {
+      const now = new Date();
+      Landscape.draw(g, weather, (b, tint) => {
+        const t = timeText(now, true);
+        if (t + tint !== faceKey) {
+          faceKey = t + tint;
+          paintFace(t, tint);
+        }
+        b.drawImage(face, 0, CLOCK_Y - 310);
+      });
+      const hk = Math.floor(now / 60e3) + (weather ? weather.temp + '/' + weather.code : '');
+      if (hk !== headKey) {
+        headKey = hk;
+        paintHead(now);
+      }
+      g.drawImage(head, 0, 0);
+
+      // The dock, scrolled to keep the selected tile in view, fading at its ends.
+      const list = rows(), span = SMALL + GAP, total = list.length * span - GAP, room = Math.min(total, W - 400);
+      const want = total <= room ? 0 : Math.max(0, Math.min(total - room, sel * span - room / 2 + SMALL / 2));
+      dockOff = dockOff == null || Math.abs(want - dockOff) < 0.5 ? want : dockOff + (want - dockOff) * 0.2;
+      const left = Math.round((W - room) / 2), mid = i => left + i * span + SMALL / 2 - dockOff;
+      list.forEach((row, i) => {
+        const k = row.app.key, on = focus === 'list' && i === sel, cx = mid(i);
+        // Settles exactly, so a resting tile is drawn pixel for pixel and stays sharp.
+        let t = lift[k] || 0;
+        t += ((on ? 1 : 0) - t) * 0.22;
+        if (Math.abs(t - (on ? 1 : 0)) < 0.02) t = on ? 1 : 0;
+        lift[k] = t;
+        const edge = Math.max(0, left + SMALL / 2 - cx, cx - (left + room - SMALL / 2));
+        const alpha = Math.max(0, 1 - edge / 120) * (popT && !row.folder ? 1 - popT * 0.55 : 1);
+        if (!alpha) return;
+        const size = Math.round(SMALL + (BIG - SMALL) * t), up = Math.round(14 * t), x = Math.round(cx - size / 2), top = BASE - up - size;
+        const tile = glyph(row, t > 0.3 ? BIG : SMALL) || ICONS.tile(row.app, t > 0.3 ? BIG : SMALL), m = mirror(tile), mh = size * 0.55;
+        g.globalAlpha = alpha;
+        // The reflection sits as far below the waterline as the tile floats above it,
+        // in slices that sway like ripples.
+        for (let j = 0; j < 4; j++) g.drawImage(m, 0, j * m.height / 4, m.width, m.height / 4, x + Math.sin(clock * 1.8 + j * 1.2 + i) * (j + 1) * 0.8, BASE + up + 4 + j * mh / 4, size, mh / 4);
+        if (size === tile.width) g.drawImage(tile, x, top);
+        else g.drawImage(tile, x, top, size, size);
+        if (row.app.hdmi) laptopScreen(g, x, top, size, alpha);
+        if (on) {
+          g.save();
+          g.globalAlpha = alpha * t;
+          g.shadowColor = 'rgba(255,255,255,0.6)';
+          g.shadowBlur = 18;
+          ICONS.rounded(g, x - 6, top - 6, size + 12, size + 12, size * 0.22 + 6);
+          g.strokeStyle = '#ffffff';
+          g.lineWidth = 3.5;
+          g.stroke();
+          g.restore();
+        }
+      });
+      g.globalAlpha = 1;
+
+      const row = list[sel];
+      g.fillStyle = '#ffffff';
+      g.shadowColor = 'rgba(0,0,0,0.45)';
+      g.shadowBlur = 14;
+      g.textAlign = 'center';
+      g.textBaseline = 'alphabetic';
+      if (focus === 'list' && !pop) {
+        g.font = font(600, 30);
+        g.fillText(row.folder ? 'Games  ›' : title(row.app.name), Math.max(160, Math.min(W - 160, mid(sel))), BASE - BIG - 40);
+      }
+      popT += ((pop ? 1 : 0) - popT) * 0.25;
+      if (popT < 0.01) popT = 0;
+      if (popT) folderPanel(g, mid(list.findIndex(r => r.folder)));
+      g.fillStyle = '#ffffff';
+      // CONNECT PHONE: the QR code, under the sun's arc.
+      if (row.connect && focus === 'list') {
+        const qr = phoneQr(300), qx = W - 112 - qr.width, qy = 300;
+        g.drawImage(qr, qx, qy);
+        g.font = font(500, 24);
+        g.fillText('Scan with your phone', qx + qr.width / 2, qy + qr.height + 40);
+        g.globalAlpha = 0.75;
+        g.fillText('Room ' + ROOM, qx + qr.width / 2, qy + qr.height + 74);
+        g.globalAlpha = 1;
+      }
+      g.shadowBlur = 0;
+      g.textAlign = 'left';
+
+      nowPlaying(g, focus === 'music', left);
+    }
+
+    // What's playing, in this design's type and set in from the edge: Spotify's logo, the
+    // controls when the row is picked, then the song over its progress.
+    // The games, listed in a panel that rises out of the folder's tile.
+    function folderPanel(g, cx) {
+      const list = games(), ROW = 76, PAD = 14, PW = 440, shown = Math.min(list.length, 7);
+      const ph = shown * ROW + PAD * 2, x = Math.max(60, Math.min(W - 60 - PW, cx - PW / 2));
+      const bottom = BASE - BIG - 34 + (1 - popT) * 24, top = bottom - ph;
+      const first = Math.max(0, Math.min(list.length - shown, pick - shown + 1));
+      g.save();
+      g.globalAlpha = popT;
+      g.shadowColor = 'rgba(0,0,0,0.45)';
+      g.shadowBlur = 40;
+      g.fillStyle = 'rgba(16,20,32,0.82)';
+      ICONS.rounded(g, x, top, PW, ph, 28);
+      g.fill();
+      g.beginPath();
+      g.moveTo(cx - 16, bottom - 1);
+      g.lineTo(cx, bottom + 15);
+      g.lineTo(cx + 16, bottom - 1);
+      g.fill();
+      g.shadowBlur = 0;
+      g.strokeStyle = 'rgba(255,255,255,0.14)';
+      g.lineWidth = 1.5;
+      ICONS.rounded(g, x, top, PW, ph, 28);
+      g.stroke();
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      for (let j = 0; j < shown; j++) {
+        const app = list[first + j], y = top + PAD + j * ROW, on = first + j === pick;
+        if (on) {
+          g.fillStyle = 'rgba(255,255,255,0.16)';
+          ICONS.rounded(g, x + 10, y + 2, PW - 20, ROW - 4, 18);
+          g.fill();
+        }
+        g.drawImage(ICONS.tile(app, 56), x + 26, y + (ROW - 56) / 2);
+        g.fillStyle = '#ffffff';
+        g.globalAlpha = popT * (on ? 1 : 0.75);
+        g.font = font(on ? 600 : 500, 28);
+        g.fillText(title(app.name), x + 104, y + ROW / 2, PW - 130);
+        g.globalAlpha = popT;
+      }
+      g.restore();
+    }
+
+    function key(k) {
+      const row = rows()[sel];
+      if (!pop) {
+        if (k !== 'ok' || !row.folder) return false;
+        pop = true;
+        pick = 0;
+        return true;
+      }
+      const n = games().length;
+      if (k === 'up') pick = Math.max(0, pick - 1);
+      else if (k === 'down') pick = Math.min(n - 1, pick + 1);
+      else if (k === 'ok') {
+        pop = false;
+        activate({ app: games()[pick], child: true });
+      } else pop = false;
+      return true;
+    }
+
+    function back() {
+      if (!pop) return false;
+      pop = false;
+      return true;
+    }
+
+    // Lined up with the dock's first tile, the progress looping round the logo.
+    function nowPlaying(g, focused, left) {
+      if (!Music.enabled()) return;
+      const p = Music.now(), cy = 1010, logo = Music.logo(), cx = left + 31;
+      if (logo) {
+        g.globalAlpha = p.playing ? 1 : 0.6;
+        g.drawImage(logo, cx - logo.width / 2, cy - logo.height / 2);
+        g.globalAlpha = 1;
+      }
+      Music.ring(g, cx, cy);
+      let x = cx + 31 + 24;
+      if (focused) {
+        ['prev', p.playing ? 'pause' : 'play', 'next', 'speaker'].forEach((kind, i) => Music.drawButton(g, kind, x + 26 + i * 64, cy, i === p.button));
+        x += 4 * 64 + 20;
+      }
+      g.textBaseline = 'middle';
+      g.fillStyle = '#ffffff';
+      g.shadowColor = 'rgba(0,0,0,0.4)';
+      g.shadowBlur = 10;
+      if (!p.track) {
+        g.font = font(400, 24);
+        g.globalAlpha = 0.7;
+        g.fillText(p.status ? p.status.charAt(0) + p.status.slice(1).toLowerCase() : 'Spotify', x, cy, 900);
+      } else {
+        g.font = font(500, 28);
+        g.globalAlpha = p.playing ? 1 : 0.7;
+        const name = p.track.name.length > 40 ? p.track.name.slice(0, 38).trim() + '…' : p.track.name;
+        g.fillText(name, x, cy);
+        const nw = g.measureText(name).width;
+        g.font = font(400, 26);
+        g.globalAlpha *= 0.7;
+        g.fillText('  ·  ' + p.track.artist + (focused ? '  ·  on ' + (p.speaker === 'tv' ? 'TV' : 'Echo Dot') : ''), x + nw, cy + 1);
+      }
+      g.globalAlpha = 1;
+      g.shadowBlur = 0;
+      g.textBaseline = 'alphabetic';
+    }
+
+    return { axis: 'h', draw, key, back };
+  })();
+
+  const LAYOUTS = { bonito, horizon, dial, panorama, mediabar, lakeside };
   const layout = () => LAYOUTS[design.key] || bonito;
 
   function enter() {
@@ -960,6 +1411,7 @@ App.screens.home = (() => {
   function key(k, repeat, fromPhone) {
     const L = layout(), list = rows(), row = list[sel], before = sel;
     if (k === 'back') {
+      if (L.back && L.back()) return;
       if (focus !== 'list') focus = 'list';
       else if (open) closeFolder();
       // A guest's phone can't open the launcher again, so it can't close it either.

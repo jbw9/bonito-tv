@@ -91,8 +91,74 @@ function systemWidth(text, cell) {
   return w * cell / 10;
 }
 
-function textWidth(str, cell) {
+// Lakeside style sets the same text in a clean sans, capitals 7 cells tall like the dots,
+// spaced a little apart. Text kept as written (`raw`: song names, lyrics) isn't spaced.
+const SANS_UI = '"Helvetica Neue", SamsungOne, Roboto, "Segoe UI", Arial, sans-serif';
+function sansFont(cell, style) {
+  return (style === 'thin' ? '400 ' : '600 ') + (cell * 9.7).toFixed(1) + 'px ' + SANS_UI;
+}
+const tracking = (cell, raw) => (raw ? 0 : cell * 0.7);
+const sansWidths = new Map(); // width at cell 10
+// Screens were laid out for the dot font, so capitals never come out wider than the dots
+// would: a long word is set a little smaller instead (`shrink`).
+function sansWidth(str, cell, style, raw) {
+  const w = naturalWidth(str, cell, style, raw);
+  return raw ? w : Math.min(w, Math.max(0, Array.from(str).length * 6 - 1) * cell);
+}
+const shrink = (str, cell, style, raw) => sansWidth(str, cell, style, raw) / (naturalWidth(str, cell, style, raw) || 1);
+function naturalWidth(str, cell, style, raw) {
+  const k = style + '|' + raw + '|' + str;
+  let w = sansWidths.get(k);
+  if (w == null) {
+    if (sansWidths.size > 800) sansWidths.clear();
+    measureCtx.font = sansFont(10, style);
+    if (raw) w = measureCtx.measureText(str).width;
+    else {
+      w = 0;
+      for (const ch of str) w += measureCtx.measureText(ch).width;
+    }
+    sansWidths.set(k, w);
+  }
+  return w * cell / 10 + (raw ? 0 : tracking(cell, raw) * Math.max(0, Array.from(str).length - 1));
+}
+
+function renderSans(str, cell, color, style, raw) {
+  const key = 'sans|' + style + '|' + raw + '|' + cell + '|' + color + '|' + str;
+  let c = textCache.get(key);
+  if (c) return c;
+  if (textCache.size > 400) textCache.clear();
+  // Room for accents above the capitals and descenders below.
+  const pad = Math.ceil(cell * 3);
+  c = document.createElement('canvas');
+  c.width = Math.ceil(sansWidth(str, cell, style, raw)) + pad * 2;
+  c.height = Math.ceil(7 * cell) + pad * 2;
+  c.pad = pad;
+  const g = c.getContext('2d');
+  g.font = sansFont(cell, style);
+  g.fillStyle = color;
+  // Shrunk text sits on the same middle line as full-size text.
+  const k = shrink(str, cell, style, raw);
+  g.translate(pad, pad + 3.5 * cell);
+  g.scale(k, k);
+  if (raw) g.fillText(str, 0, 3.5 * cell);
+  else {
+    let x = 0;
+    for (const ch of str) {
+      g.fillText(ch, x, 3.5 * cell);
+      x += g.measureText(ch).width + tracking(cell, raw);
+    }
+  }
+  textCache.set(key, c);
+  return c;
+}
+
+// opts (optional): style and raw, as for drawText, for Lakeside's sans widths.
+function textWidth(str, cell, opts) {
   str = String(str);
+  if (lakesideLook()) {
+    opts = opts || {};
+    return sansWidth(opts.raw ? str : str.toUpperCase(), cell, opts.style || 'led', !!opts.raw);
+  }
   if (/^[\x00-\x7f]*$/.test(str)) return Math.max(0, str.length * 6 - 1) * cell;
   let w = 0;
   runs(str).forEach(r => { w += r.dots ? r.text.length * 6 * cell : systemWidth(r.text, cell) + cell; });
@@ -190,12 +256,14 @@ function renderText(str, cell, color, style) {
   return c;
 }
 
-// opts: style ('led' | 'thin'), align ('left' | 'center' | 'right'), alpha
+// opts: style ('led' | 'thin'), align ('left' | 'center' | 'right'), alpha, and raw: in
+// Lakeside style, keep the text's own capitals and accents.
 function drawText(g, str, x, y, cell, color, opts) {
   opts = opts || {};
-  str = String(str).toUpperCase();
-  const c = renderText(str, cell, color, opts.style || 'led');
-  const w = textWidth(str, cell);
+  const sans = lakesideLook(), raw = sans && !!opts.raw, style = opts.style || 'led';
+  str = raw ? String(str) : String(str).toUpperCase();
+  const c = sans ? renderSans(str, cell, color, style, raw) : renderText(str, cell, color, style);
+  const w = sans ? sansWidth(str, cell, style, raw) : textWidth(str, cell);
   if (opts.align === 'center') x -= w / 2;
   else if (opts.align === 'right') x -= w;
   g.globalAlpha = opts.alpha == null ? 1 : opts.alpha;

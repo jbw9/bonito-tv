@@ -24,9 +24,26 @@ const DESIGNS = [
     key: 'mediabar', name: 'MEDIA BAR', bg: ['#2b3f94', '#0a1131'],
     ink: '#ffffff', soft: '#dfe6ff', dim: '#a5b3e2', mute: '#7484b8',
   },
+  {
+    key: 'lakeside', name: 'LAKESIDE', bg: ['#2c3a5c', '#0b1122'],
+    ink: '#ffffff', soft: '#e6ebf4', dim: '#a9b4c8', mute: '#8a95aa',
+  },
 ];
 
 let design = DESIGNS[0];
+
+// Lakeside is a whole style, not only a home screen: settings and Spotify change with it
+// too (their lettering in js/font.js, drawBackground). Games keep their dot-matrix look.
+const lakesideStyle = () => design.key === 'lakeside';
+const STYLED = ['home', 'settings', 'setup', 'spotify'];
+const lakesideLook = () => lakesideStyle() && STYLED.some(k => App.current === App.screens[k]);
+
+// Catalog names are in capitals for the dot-matrix lettering; designs in a normal
+// typeface want them as written.
+const AS_IS = { TV: 'TV', HDMI: 'HDMI', YOUTUBE: 'YouTube' };
+function title(name) {
+  return name.split(' ').map(w => AS_IS[w] || w.charAt(0) + w.slice(1).toLowerCase()).join(' ');
+}
 
 function setDesign(key) {
   design = DESIGNS.find(d => d.key === key) || DESIGNS[0];

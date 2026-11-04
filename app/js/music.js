@@ -239,8 +239,8 @@ const Music = (() => {
   };
   const REPEAT = ['off', 'context', 'track'];
 
-  // What's playing, for the Spotify screen (js/spotify.js), with the position counted
-  // forward from the last poll.
+  // What's playing, for the Spotify screen (js/spotify.js) and designs that draw their
+  // own controls row, with the position counted forward from the last poll.
   function now() {
     return {
       track,
@@ -248,6 +248,7 @@ const Music = (() => {
       shuffle,
       repeat,
       status,
+      button: btn,
       speaker: speaker(),
       duration,
       progress: Math.min(duration, progress + (playing ? Date.now() - polledAt : 0)),
@@ -400,5 +401,5 @@ const Music = (() => {
     if (text) drawText(g, text, x, cy - 3.5 * cell, cell, playing ? ink[0] : ink[1], { style: 'thin' });
   }
 
-  return { start, draw, key, enabled, api, catalogToken, hold, now, poll, act: name => actions[name]() };
+  return { start, draw, drawButton, ring: drawRing, logo: () => logo, key, enabled, api, catalogToken, hold, now, poll, act: name => actions[name]() };
 })();
